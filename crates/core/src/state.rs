@@ -262,7 +262,17 @@ impl State {
     /// Missing or corrupt file yields defaults; the app must always start. A file that does not parse (damaged, or
     /// written by a newer version) is kept as `state.json.bad`, because the next save writes over `state.json`.
     pub fn load(path: &Path) -> Self {
-        match fs::read(path) {
+        // A file that is there but cannot be read right now (a scanner or backup holds it) is tried again for half
+        // a second: defaults here would be saved over the real settings.
+        let mut read = fs::read(path);
+        for _ in 0..5 {
+            if !matches!(&read, Err(e) if e.kind() != io::ErrorKind::NotFound) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            read = fs::read(path);
+        }
+        match read {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
                 tracing::warn!(%e, "state file unreadable, using defaults");
                 if let Err(e) = fs::copy(path, path.with_extension("json.bad")) {
