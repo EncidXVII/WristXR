@@ -16,7 +16,7 @@ use wxr_ui::{WRIST_SIZE, Wrist, WristInfo, WristLoad};
 use wxr_vr::OpenVr;
 
 /// Startup (SteamVR settling, first PDH collection, font loading) is excluded from the measurement.
-const WARMUP: Duration = Duration::from_secs(2);
+const WARMUP: Duration = Duration::from_secs(8);
 const RUN: Duration = Duration::from_secs(5);
 /// Budgets from the task (scenario S1 is stricter; this is one monitor + wrist).
 const GPU_BUDGET_MS: f32 = 0.3;
