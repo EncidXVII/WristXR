@@ -686,7 +686,10 @@ pub fn run() -> Result<(), String> {
             }
             match *e {
                 Event::PopOut { hand, panel, uv } => pop = Some((hand, panel, uv)),
-                Event::Key { scancode, down } if session.key(scancode, down, plat::key_char) => {
+                // Only while the menu shows the keyboard test: with the menu closed, keys go to the desktop.
+                Event::Key { scancode, down }
+                    if session.menu_open(&engine.panels) && session.key(scancode, down, plat::key_char) =>
+                {
                     menu_dirty = true;
                 }
                 Event::Key { scancode, down } if session.state.chatbox => {
