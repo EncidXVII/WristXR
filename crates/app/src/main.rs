@@ -36,6 +36,23 @@ use std::process::ExitCode;
 
 const REPORT: &str = "selftest-report.json";
 
+/// The log file, up to a size: a warning that repeats every frame must not fill the disk in a long session.
+struct Capped(std::fs::File, usize);
+
+impl std::io::Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.1 >= buf.len() {
+            self.1 -= buf.len();
+            self.0.write_all(buf)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 fn main() -> ExitCode {
     // Physical pixels everywhere (capture, input, monitor rects) — must precede any window or monitor call.
     #[cfg(windows)]
@@ -55,6 +72,17 @@ fn main() -> ExitCode {
         fatal("WristXR is already running. Use its tray icon to open the menu or quit.");
         return ExitCode::FAILURE;
     };
+    // Warnings (a capture that failed, a save that did not land) go to wristxr.log beside the settings, written anew
+    // each start. Without the folder they go to stderr.
+    let log = wxr_core::state::State::default_path().and_then(|p| {
+        std::fs::create_dir_all(p.parent()?).ok()?;
+        std::fs::File::create(p.with_file_name("wristxr.log")).ok()
+    });
+    let builder = tracing_subscriber::fmt().with_ansi(false).with_target(false);
+    match log {
+        Some(f) => builder.with_writer(std::sync::Mutex::new(Capped(f, 4 << 20))).init(),
+        None => builder.with_writer(std::io::stderr).init(),
+    }
     #[cfg(any(windows, target_os = "linux"))]
     let result = run::run();
     #[cfg(not(any(windows, target_os = "linux")))]
