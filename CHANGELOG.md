@@ -3,6 +3,21 @@
 All notable changes to WristXR. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions: [Semantic Versioning](https://semver.org/).
 
+## [0.9.2] - 2026-12-03
+
+### Added
+- A log file: warnings (a capture that failed, a save that did not land) go to `wristxr.log` beside the settings.
+  It is written anew each start and holds up to 4 MB.
+
+### Fixed
+- Windows: with Inbox set to Off, WristXR stops reading Windows notifications. It kept reading them in the
+  background and only hid them.
+- Windows: one failed read of the notification centre no longer ends notifications until the next start.
+- A first run left after picking a screen no longer puts a second copy of that screen on it the next time.
+- Settings that cannot be read for a moment (a scanner or backup holds the file) are tried again for half a second
+  instead of being replaced with the defaults.
+- First run: closing the menu at the keyboard step no longer leaves the keyboard typing nowhere.
+
 ## [0.9.1] - 2026-11-28
 
 ### Fixed
