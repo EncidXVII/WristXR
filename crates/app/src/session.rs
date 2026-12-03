@@ -1393,14 +1393,19 @@ impl Session {
             }
             Act::FirstMonitor(i) => {
                 if let Some(m) = monitors.get(i) {
-                    let id = next_id(panels);
-                    panels.push(self.new_screen(id, i as u32, head, m));
+                    // A first run left after this step already saved the screen: no second one on top of it.
+                    if let Some(kept) = find(panels, Source::Monitor(i as u32)) {
+                        kept.visible = true;
+                    } else {
+                        let id = next_id(panels);
+                        panels.push(self.new_screen(id, i as u32, head, m));
+                        fx.push(Effect::Added(id));
+                    }
                     if let Some(k) = find(panels, Source::Keyboard) {
                         k.pose = Panel::keyboard_below(k.id, head).pose;
                         k.visible = true;
                     }
                     self.page = Page::FirstKeyboard;
-                    fx.push(Effect::Added(id));
                 }
             }
             Act::FirstDone => self.page = Page::FirstTips,
