@@ -5,6 +5,7 @@
 //! thread: new toasts in the notification center are forwarded once, as (app, title, body). Windows asks the user
 //! once for access ("Let apps access your notifications"); without it nothing is read.
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -37,6 +38,14 @@ pub enum Access {
 pub struct AppToasts {
     rx: Receiver<AppToast>,
     access: Arc<Mutex<Access>>,
+    stop: Arc<AtomicBool>,
+}
+
+/// Dropping it ends the thread within one poll, so nothing is read once notifications are switched off.
+impl Drop for AppToasts {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 impl AppToasts {
@@ -45,8 +54,10 @@ impl AppToasts {
         let (tx, rx) = mpsc::channel();
         let access = Arc::new(Mutex::new(Access::Pending));
         let a = access.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
         let spawned = std::thread::Builder::new().name("app-toasts".into()).spawn(move || {
-            let result = listen(&tx, &a);
+            let result = listen(&tx, &a, &stopped);
             if let Ok(mut s) = a.lock()
                 && *s == Access::Pending
             {
@@ -58,7 +69,7 @@ impl AppToasts {
         {
             *s = Access::Unavailable;
         }
-        Self { rx, access }
+        Self { rx, access, stop }
     }
 
     pub fn access(&self) -> Access {
@@ -89,7 +100,7 @@ fn current(listener: &UserNotificationListener) -> windows::core::Result<Vec<(u3
     Ok((0..list.Size()?).filter_map(|i| list.GetAt(i).ok()).filter_map(|n| Some((n.Id().ok()?, n))).collect())
 }
 
-fn listen(tx: &Sender<AppToast>, access: &Mutex<Access>) -> windows::core::Result<()> {
+fn listen(tx: &Sender<AppToast>, access: &Mutex<Access>, stop: &AtomicBool) -> windows::core::Result<()> {
     let listener = UserNotificationListener::Current()?;
     let status = listener.RequestAccessAsync()?.join()?;
     let allowed = status == UserNotificationListenerAccessStatus::Allowed;
@@ -103,7 +114,11 @@ fn listen(tx: &Sender<AppToast>, access: &Mutex<Access>) -> windows::core::Resul
     let mut seen: HashSet<u32> = current(&listener)?.into_iter().map(|(id, _)| id).collect();
     loop {
         std::thread::sleep(POLL);
-        let now = current(&listener)?;
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        // One failed read must not end notifications for the session.
+        let Ok(now) = current(&listener) else { continue };
         for (id, n) in &now {
             if seen.insert(*id)
                 && let Ok(t) = read(n)

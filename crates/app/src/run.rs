@@ -820,7 +820,9 @@ pub fn run() -> Result<(), String> {
                     plat::select_layout(i);
                 }
                 Effect::NotifyFrom(from) => {
-                    if from != NotifyFrom::Off && app_toasts.is_none() {
+                    if from == NotifyFrom::Off {
+                        app_toasts = None;
+                    } else if app_toasts.is_none() {
                         app_toasts = Some(AppToasts::start());
                     }
                 }
