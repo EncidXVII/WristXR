@@ -249,6 +249,9 @@ core. Hidden panels stop capturing entirely. Setup shows the real cost on your m
 GPU model, monitor resolutions; no names, paths or identifiers). Attach it to a
 [bug report](https://github.com/EncidXVII/WristXR/issues/new/choose).
 
+WristXR writes its warnings to `wristxr.log` beside its settings (`%APPDATA%\WristXR\config` on Windows,
+`~/.config/wristxr` on Linux). It starts anew each time WristXR starts, so copy it before a restart.
+
 ## Privacy
 
 No telemetry. Network use: a GitHub release check (no identifiers), VRChat OSC on localhost, the notification
