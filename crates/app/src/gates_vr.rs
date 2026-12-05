@@ -46,7 +46,10 @@ fn run(manifest: &std::path::Path) -> GateResult {
     let app = crate::bindings::install_vrmanifest(dir, &exe).map_err(err)?;
     vr.register_app(&app, crate::bindings::APP_KEY)?;
     vr.load_actions(manifest)?;
-    for on in [true, false] {
+    // It ends as it was found: SteamVR keeps this switch in a file of its own, which the harness does not put back.
+    // Left off, the installed WristXR no longer started with SteamVR after a run of this gate.
+    let was = vr.auto_launch(crate::bindings::APP_KEY);
+    for on in [true, false, was] {
         vr.set_auto_launch(crate::bindings::APP_KEY, on)?;
         if vr.auto_launch(crate::bindings::APP_KEY) != on {
             return Err(format!("auto-launch did not become {on}"));
