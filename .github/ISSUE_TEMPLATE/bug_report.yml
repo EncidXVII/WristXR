@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work or feels wrong in VR
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: With the steps that lead to it, if it happens every time.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Self-test report and log
+      description: >-
+        Run `WristXR.exe --selftest` (`./wristxr --selftest` on Linux) and drag `selftest-report.zip` here, together
+        with `wristxr.log` from beside the settings (`%APPDATA%\WristXR\config` on Windows, `~/.config/wristxr` on
+        Linux). Copy the log before you start WristXR again: it starts anew each time. Neither holds personal data.
+        A report without them usually cannot be solved.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: WristXR version
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Headset, controllers and how the headset connects
+      placeholder: Quest 3 over Steam Link, Touch Plus
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows or Linux version, and the game running (if any)
+    validations:
+      required: true
