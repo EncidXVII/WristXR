@@ -35,6 +35,10 @@ Regenerate the README screenshots from the real UI:
 cargo test -p wxr-app --release screenshots -- --ignored
 ```
 
+Debug builds carry line numbers only (`[profile.dev]` in `Cargo.toml`), which keeps `target/debug` from growing to
+tens of gigabytes. To inspect variables in a debugger, set `debug = true` there for that session and do not commit
+it.
+
 ## Before you open a pull request
 
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` pass.
