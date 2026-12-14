@@ -25,6 +25,8 @@ const WHEEL_DELTA: i32 = 120;
 
 pub struct Injector {
     last: Option<(i32, i32)>,
+    /// Buttons this injector holds down: left, right.
+    held: [bool; 2],
 }
 
 fn send(inputs: &[INPUT]) {
@@ -49,7 +51,7 @@ impl Default for Injector {
 
 impl Injector {
     pub fn new() -> Self {
-        Self { last: None }
+        Self { last: None, held: [false; 2] }
     }
 
     /// Exact physical-pixel positioning. SendInput's normalized absolute coordinates are off by several pixels
@@ -77,6 +79,7 @@ impl Injector {
             (true, true) => MOUSEEVENTF_RIGHTDOWN,
             (true, false) => MOUSEEVENTF_RIGHTUP,
         };
+        self.held[right as usize] = down;
         self.last = Some(p);
         Self::place(p);
         send(&[mouse(0, 0, 0, flags)]);
@@ -98,8 +101,12 @@ impl Injector {
                 }
             }
             Event::Mouse { panel, uv, button, down } => {
-                if let Some(r) = rect(panel) {
-                    self.button(r.pixel_at(uv), button == MouseButton::Right, down);
+                let right = button == MouseButton::Right;
+                // A press whose window or screen went away still gets its release, where the cursor last was:
+                // dropped, the desktop kept the button down until the next click.
+                let lost = if !down && self.held[right as usize] { self.last } else { None };
+                if let Some(p) = rect(panel).map(|r| r.pixel_at(uv)).or(lost) {
+                    self.button(p, right, down);
                 }
             }
             Event::Scroll { panel, uv, notches } => {

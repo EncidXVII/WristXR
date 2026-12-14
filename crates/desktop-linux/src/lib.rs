@@ -236,11 +236,13 @@ static CAPS_ON: AtomicBool = AtomicBool::new(false);
 #[derive(Default)]
 pub struct Injector {
     last: Option<(i32, i32)>,
+    /// Buttons this injector holds down: left, right.
+    held: [bool; 2],
 }
 
 impl Injector {
     pub fn new() -> Self {
-        Self { last: None }
+        Self { last: None, held: [false; 2] }
     }
 
     fn place(&self, p: (i32, i32)) {
@@ -280,6 +282,7 @@ impl Injector {
     }
 
     pub fn button(&mut self, p: (i32, i32), right: bool, down: bool) {
+        self.held[right as usize] = down;
         self.last = Some(p);
         self.place(p);
         match backend() {
@@ -316,8 +319,12 @@ impl Injector {
                 }
             }
             Event::Mouse { panel, uv, button, down } => {
-                if let Some(r) = rect(panel) {
-                    self.button(r.pixel_at(uv), button == MouseButton::Right, down);
+                let right = button == MouseButton::Right;
+                // A press whose window or screen went away still gets its release, where the cursor last was:
+                // dropped, the desktop kept the button down until the next click.
+                let lost = if !down && self.held[right as usize] { self.last } else { None };
+                if let Some(p) = rect(panel).map(|r| r.pixel_at(uv)).or(lost) {
+                    self.button(p, right, down);
                 }
             }
             Event::Scroll { panel, uv, notches } => {
