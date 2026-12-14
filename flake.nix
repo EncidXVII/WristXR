@@ -14,16 +14,16 @@
   outputs =
     { self, nixpkgs }:
     let
-      version = "0.9.2";
+      version = "0.9.3";
       # The release file for each system and its SHA-256 (the .sha256 file beside it, in Nix's SRI form).
       assets = {
         x86_64-linux = {
           arch = "x64";
-          hash = "sha256-KBLYKrpMDtq2fjXeprlw1UWXj2oFFOz5pUGkeqi+d7E=";
+          hash = "sha256-UEScyKF/i8fOPYldvoi3mir2s04RevdqNL9jztdQaUg=";
         };
         aarch64-linux = {
           arch = "arm64";
-          hash = "sha256-6M7uNouzUmHtOO9oIiWcAj3gh3TvJ7ZuBeghru0Y0dQ=";
+          hash = "sha256-sifFp4V5oUs7QxyCxOFlWoL+ctu4PRUrF0PGIypZVd4=";
         };
       };
       forEach = f: nixpkgs.lib.genAttrs (builtins.attrNames assets) (system: f nixpkgs.legacyPackages.${system} assets.${system});
