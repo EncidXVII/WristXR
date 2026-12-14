@@ -3,6 +3,12 @@
 All notable changes to WristXR. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions: [Semantic Versioning](https://semver.org/).
 
+## [0.9.3] - 2026-12-14
+
+### Fixed
+- A mouse button held on a window or screen that goes away (the window closes, the monitor is unplugged) is let
+  go. It stayed held on the desktop until the next click.
+
 ## [0.9.2] - 2026-12-03
 
 ### Added
