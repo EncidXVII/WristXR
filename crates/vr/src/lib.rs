@@ -458,7 +458,7 @@ impl OpenVr {
             &mut b
         );
         // Tangents: one tangent unit is one radian at the centre of the view.
-        (w > 0 && r - l > 0.1).then(|| w as f32 / (r - l))
+        (w > 0 && r - l > 0.1).then_some(w as f32 / (r - l))
     }
 
     /// Vulkan extensions SteamVR needs on the instance (`None`) or on a physical device (its raw handle).
@@ -621,7 +621,7 @@ impl OpenVr {
             .filter_map(|d| self.battery(d))
             .reduce(f32::min);
         VrStats {
-            game_fps: (ok != 0 && timing.presents > 0 && interval > 0.0).then(|| 1000.0 / interval),
+            game_fps: (ok != 0 && timing.presents > 0 && interval > 0.0).then_some(1000.0 / interval),
             controllers: self.controller_devices().map(|d| self.controller_battery(d)),
             lowest_tracker,
             display_hz: self.display_hz(),

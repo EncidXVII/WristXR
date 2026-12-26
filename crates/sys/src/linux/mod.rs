@@ -94,7 +94,7 @@ fn ram() -> Option<f32> {
         text.lines().find(|l| l.starts_with(key))?.split_whitespace().nth(1)?.parse().ok()
     };
     let (total, avail) = (kb("MemTotal:")?, kb("MemAvailable:")?);
-    (total > 0.0).then(|| 1.0 - avail / total)
+    (total > 0.0).then_some(1.0 - avail / total)
 }
 
 /// AMD and Intel (xe) GPUs say how busy they are in sysfs; NVIDIA's driver does not.
