@@ -78,6 +78,8 @@ pub struct Load {
     pub cpu: Option<f32>,
     pub ram: Option<f32>,
     pub gpu: Option<f32>,
+    /// Degrees Celsius.
+    pub gpu_temp: Option<f32>,
     /// This process, percent of one core since the previous sample.
     pub own_cpu_percent: f32,
 }
@@ -139,11 +141,55 @@ impl Drop for GpuCounter {
     }
 }
 
+/// The graphics driver's own numbers for one card, as Task Manager reads them (any brand, nothing to install).
+struct GpuSensor(u32);
+
+impl GpuSensor {
+    /// `index`: the DXGI adapter SteamVR renders on; the first one when unknown.
+    fn open(index: Option<u32>) -> Option<Self> {
+        use windows::Wdk::Graphics::Direct3D::{D3DKMT_OPENADAPTERFROMLUID, D3DKMTOpenAdapterFromLuid};
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+        // SAFETY: plain factory and adapter queries; the out-param is valid, the handle is closed in Drop.
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+            let luid = factory.EnumAdapters1(index.unwrap_or(0)).ok()?.GetDesc1().ok()?.AdapterLuid;
+            let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid, ..Default::default() };
+            D3DKMTOpenAdapterFromLuid(&mut open).is_ok().then_some(Self(open.hAdapter))
+        }
+    }
+
+    fn celsius(&self) -> Option<f32> {
+        use windows::Wdk::Graphics::Direct3D::{
+            D3DKMT_ADAPTER_PERFDATA, D3DKMT_QUERYADAPTERINFO, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
+        };
+        let mut data = D3DKMT_ADAPTER_PERFDATA::default();
+        let mut query = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: self.0,
+            Type: KMTQAITYPE_ADAPTERPERFDATA,
+            pPrivateDriverData: (&raw mut data).cast(),
+            PrivateDriverDataSize: size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
+        };
+        // SAFETY: the open handle, and a buffer of the size and type this query fills.
+        let ok = unsafe { D3DKMTQueryAdapterInfo(&mut query) }.is_ok();
+        // Tenths of a degree; 0 from a driver that does not say.
+        (ok && data.Temperature > 0).then_some(data.Temperature as f32 / 10.0)
+    }
+}
+
+impl Drop for GpuSensor {
+    fn drop(&mut self) {
+        use windows::Wdk::Graphics::Direct3D::{D3DKMT_CLOSEADAPTER, D3DKMTCloseAdapter};
+        // SAFETY: handle opened in `open`.
+        let _ = unsafe { D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: self.0 }) };
+    }
+}
+
 pub struct Sampler {
     system: Option<(u64, u64)>,
     own: (Duration, Instant),
     gpu: Option<GpuCounter>,
     gpu_last: Option<f32>,
+    sensor: Option<GpuSensor>,
     calls: u32,
 }
 
@@ -152,17 +198,19 @@ const GPU_EVERY: u32 = 5;
 
 impl Default for Sampler {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 
 impl Sampler {
-    pub fn new() -> Self {
+    /// `adapter`: the DXGI adapter SteamVR renders on (for its temperature).
+    pub fn new(adapter: Option<u32>) -> Self {
         Self {
             system: system_times(),
             own: (process_cpu_time(), Instant::now()),
             gpu: GpuCounter::open(),
             gpu_last: None,
+            sensor: GpuSensor::open(adapter),
             calls: 0,
         }
     }
@@ -186,7 +234,8 @@ impl Sampler {
             self.gpu_last = self.gpu.as_mut().and_then(GpuCounter::sample);
         }
         self.calls = self.calls.wrapping_add(1);
-        Load { cpu, ram: memory_load(), gpu: self.gpu_last, own_cpu_percent }
+        let gpu_temp = self.sensor.as_ref().and_then(GpuSensor::celsius);
+        Load { cpu, ram: memory_load(), gpu: self.gpu_last, gpu_temp, own_cpu_percent }
     }
 }
 
@@ -347,7 +396,7 @@ mod tests {
 
     #[test]
     fn loads_are_in_range() {
-        let mut s = Sampler::new();
+        let mut s = Sampler::new(None);
         std::thread::sleep(Duration::from_millis(200));
         let l = s.sample();
         for v in [l.cpu, l.ram, l.gpu].into_iter().flatten() {
@@ -356,5 +405,17 @@ mod tests {
         assert!(l.cpu.is_some() && l.ram.is_some(), "{l:?}");
         let (h, m) = local_time();
         assert!(h < 24 && m < 60);
+    }
+
+    /// Prints the card's temperature and what reading it costs, to hold against another tool:
+    /// `cargo test -p wxr-sys gpu_temperature -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a graphics card whose driver reports it"]
+    fn gpu_temperature_is_read_without_a_driver_of_our_own() {
+        let sensor = GpuSensor::open(None).expect("adapter");
+        let t0 = Instant::now();
+        let t = (0..100).filter_map(|_| sensor.celsius()).next_back().expect("temperature");
+        println!("{t} C, {:.3} ms per read", t0.elapsed().as_secs_f32() * 10.0);
+        assert!((10.0..120.0).contains(&t), "{t}");
     }
 }

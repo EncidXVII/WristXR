@@ -102,81 +102,182 @@ pub enum WatchLayout {
     /// Time, L and R batteries, the song line.
     #[default]
     Standard,
-    /// Time and date.
-    Clock,
-    /// Time, date and the song line.
-    NoBatteries,
     /// Time and every battery as a number (L, R, lowest tracker).
     Batteries,
     /// Time, batteries, and a small two-line player.
     Music,
-    /// Time, batteries, and game fps with CPU and GPU load.
+    /// Time, batteries, and game fps with CPU and GPU load and frame times.
     Performance,
     /// One slim bar: time, battery numbers, the song.
     Compact,
-    /// Time, date, and game fps with CPU and GPU load: Performance with the date where the batteries were.
+    /// Performance with the date where the batteries were.
     Game,
-    /// Time, date, and the small two-line player: Music with the date where the batteries were.
-    Player,
+    /// The time and whatever the user picked (`State::wrist_items`).
+    Custom,
 }
 
 impl WatchLayout {
     /// In the order Watch > Layout lists them.
-    pub const ALL: [Self; 9] = [
-        Self::Standard,
-        Self::Clock,
-        Self::NoBatteries,
-        Self::Batteries,
-        Self::Music,
-        Self::Player,
-        Self::Performance,
-        Self::Game,
-        Self::Compact,
-    ];
+    pub const ALL: [Self; 7] =
+        [Self::Standard, Self::Batteries, Self::Music, Self::Performance, Self::Game, Self::Compact, Self::Custom];
 
-    /// Its number in the watch view (see `WristView.layout`), fixed whatever the menu order.
-    pub fn view_index(self) -> i32 {
-        match self {
-            Self::Standard => 0,
-            Self::Clock => 1,
-            Self::NoBatteries => 2,
-            Self::Batteries => 3,
-            Self::Music => 4,
-            Self::Performance => 5,
-            Self::Compact => 6,
-            Self::Game => 7,
-            Self::Player => 8,
-        }
-    }
-
-    /// Shows fps, CPU and GPU when closed (whatever the FPS and load switch says).
+    /// Shows fps, load and frame times when closed (whatever the FPS and load switch says).
     pub fn shows_load(self) -> bool {
         matches!(self, Self::Performance | Self::Game)
     }
 
-    /// Shows the two-line player (back, play, next) when closed.
-    pub fn shows_player(self) -> bool {
-        matches!(self, Self::Music | Self::Player)
-    }
-
-    /// Batteries only when open; the date sits where they would be.
-    pub fn date_beside(self) -> bool {
-        matches!(self, Self::Clock | Self::NoBatteries | Self::Game | Self::Player)
+    /// What Custom starts out with when it is first picked from this layout: about what it already showed.
+    pub fn as_items(self) -> WatchItems {
+        use WatchItem as I;
+        WatchItems::of(match self {
+            Self::Standard | Self::Music | Self::Compact => &[I::Batteries, I::Song],
+            Self::Batteries => &[I::Batteries],
+            Self::Performance | Self::Custom => &[I::Batteries, I::Fps, I::CpuLoad, I::GpuLoad, I::FrameTime],
+            Self::Game => &[I::Date, I::Fps, I::CpuLoad, I::GpuLoad, I::FrameTime],
+        })
     }
 
     /// Fluent ids of its name and one-line description.
     pub fn ids(self) -> (&'static str, &'static str) {
         match self {
             Self::Standard => ("layout-standard", "layout-standard-hint"),
-            Self::Clock => ("layout-clock", "layout-clock-hint"),
-            Self::NoBatteries => ("layout-no-batteries", "layout-no-batteries-hint"),
             Self::Batteries => ("layout-batteries", "layout-batteries-hint"),
             Self::Music => ("layout-music", "layout-music-hint"),
             Self::Performance => ("layout-performance", "layout-performance-hint"),
             Self::Compact => ("layout-compact", "layout-compact-hint"),
             Self::Game => ("layout-game", "layout-game-hint"),
-            Self::Player => ("layout-player", "layout-player-hint"),
+            Self::Custom => ("layout-custom", "layout-custom-hint"),
         }
+    }
+}
+
+/// One thing the Custom watch can show besides the time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WatchItem {
+    /// Beside the time; shares that spot with the date.
+    Batteries,
+    Date,
+    Fps,
+    GpuTemp,
+    CpuLoad,
+    GpuLoad,
+    FrameTime,
+    Song,
+}
+
+impl WatchItem {
+    /// In the order the editor lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Batteries,
+        Self::Date,
+        Self::Fps,
+        Self::GpuTemp,
+        Self::CpuLoad,
+        Self::GpuLoad,
+        Self::FrameTime,
+        Self::Song,
+    ];
+
+    /// Fluent id of its name.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Batteries => "item-batteries",
+            Self::Date => "item-date",
+            Self::Fps => "item-fps",
+            Self::GpuTemp => "item-gpu-temp",
+            Self::CpuLoad => "item-cpu-load",
+            Self::GpuLoad => "item-gpu-load",
+            Self::FrameTime => "item-frame-time",
+            Self::Song => "item-song",
+        }
+    }
+}
+
+/// What the Custom watch shows. It always fits: at most [`WatchItems::MAX_ROWS`] rows, and the batteries or the date
+/// beside the time, never both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<WatchItem>", into = "Vec<WatchItem>")]
+pub struct WatchItems(u8);
+
+impl From<Vec<WatchItem>> for WatchItems {
+    fn from(items: Vec<WatchItem>) -> Self {
+        Self::of(&items)
+    }
+}
+
+impl From<WatchItems> for Vec<WatchItem> {
+    fn from(items: WatchItems) -> Self {
+        WatchItem::ALL.into_iter().filter(|i| items.has(*i)).collect()
+    }
+}
+
+impl WatchItems {
+    /// Rows under the time.
+    pub const MAX_ROWS: usize = 3;
+
+    /// These items; one that no longer fits is left out.
+    pub fn of(items: &[WatchItem]) -> Self {
+        items.iter().fold(Self::default(), |s, &i| if s.has(i) { s } else { s.toggled(i) })
+    }
+
+    pub fn has(self, item: WatchItem) -> bool {
+        self.0 & (1 << item as u8) != 0
+    }
+
+    pub fn count(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    /// Shows a number that needs the game's or the computer's load sampled.
+    pub fn shows_load(self) -> bool {
+        use WatchItem as I;
+        [I::Fps, I::GpuTemp, I::CpuLoad, I::GpuLoad, I::FrameTime].into_iter().any(|i| self.has(i))
+    }
+
+    fn without(self, item: WatchItem) -> Self {
+        Self(self.0 & !(1 << item as u8))
+    }
+
+    fn with(self, item: WatchItem) -> Self {
+        // One spot beside the time: the batteries and the date take each other's place.
+        let s = match item {
+            WatchItem::Batteries => self.without(WatchItem::Date),
+            WatchItem::Date => self.without(WatchItem::Batteries),
+            _ => self,
+        };
+        Self(s.0 | 1 << item as u8)
+    }
+
+    /// `item` is on, or there is room for it.
+    pub fn fits(self, item: WatchItem) -> bool {
+        self.has(item) || self.with(item).rows().len() <= Self::MAX_ROWS
+    }
+
+    /// With `item` added or taken away; unchanged when there is no room for it.
+    pub fn toggled(self, item: WatchItem) -> Self {
+        if self.has(item) {
+            self.without(item)
+        } else if self.fits(item) {
+            self.with(item)
+        } else {
+            self
+        }
+    }
+
+    /// The rows under the time, top down, one or two items each. The order is fixed, and CPU and GPU load share a row
+    /// so they compare at a glance.
+    pub fn rows(self) -> Vec<Vec<WatchItem>> {
+        use WatchItem as I;
+        let on = |items: &[I]| items.iter().copied().filter(|i| self.has(*i)).collect::<Vec<_>>();
+        let mut rows: Vec<Vec<I>> = if self.has(I::CpuLoad) && self.has(I::GpuLoad) {
+            let mut rows: Vec<_> = Some(on(&[I::Fps, I::GpuTemp])).filter(|r| !r.is_empty()).into_iter().collect();
+            rows.push(vec![I::CpuLoad, I::GpuLoad]);
+            rows
+        } else {
+            on(&[I::Fps, I::GpuTemp, I::CpuLoad, I::GpuLoad]).chunks(2).map(<[I]>::to_vec).collect()
+        };
+        rows.extend([I::FrameTime, I::Song].into_iter().filter(|i| self.has(*i)).map(|i| vec![i]));
+        rows
     }
 }
 
@@ -204,6 +305,8 @@ pub struct State {
     pub wrist_load: bool,
     pub wrist_media: bool,
     pub wrist_layout: WatchLayout,
+    /// What the Custom layout shows; `None` until it is first picked.
+    pub wrist_items: Option<WatchItems>,
     pub accent: Accent,
     pub notify_from: NotifyFrom,
     /// Laser smoothing (tremor filter).
@@ -239,6 +342,7 @@ impl Default for State {
             wrist_load: false,
             wrist_media: true,
             wrist_layout: WatchLayout::Standard,
+            wrist_items: None,
             accent: Accent::Lime,
             notify_from: NotifyFrom::AllApps,
             smoothing: true,
@@ -259,6 +363,33 @@ impl State {
         self.panels.iter().map(|p| p.id + 1).max().unwrap_or(1)
     }
 
+    /// What the Custom watch shows.
+    pub fn items(&self) -> WatchItems {
+        self.wrist_items.unwrap_or_else(|| self.wrist_layout.as_items())
+    }
+
+    /// Reads a settings file. Layouts up to 0.9.5 that Custom took over come back as the same watch made with it;
+    /// Player is Music.
+    fn parse(bytes: &[u8]) -> serde_json::Result<Self> {
+        let mut v: serde_json::Value = serde_json::from_slice(bytes)?;
+        let song = v["wrist_media"].as_bool().unwrap_or(true);
+        let custom = match v["wrist_layout"].as_str() {
+            Some("Clock") => Some(WatchItems::of(&[WatchItem::Date])),
+            Some("NoBatteries") if song => Some(WatchItems::of(&[WatchItem::Date, WatchItem::Song])),
+            Some("NoBatteries") => Some(WatchItems::of(&[WatchItem::Date])),
+            Some("Player") => {
+                v["wrist_layout"] = "Music".into();
+                None
+            }
+            _ => None,
+        };
+        if let Some(items) = custom {
+            v["wrist_layout"] = "Custom".into();
+            v["wrist_items"] = serde_json::to_value(items)?;
+        }
+        serde_json::from_value(v)
+    }
+
     /// Missing or corrupt file yields defaults; the app must always start. A file that does not parse (damaged, or
     /// written by a newer version) is kept as `state.json.bad`, because the next save writes over `state.json`.
     pub fn load(path: &Path) -> Self {
@@ -273,7 +404,7 @@ impl State {
             read = fs::read(path);
         }
         match read {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            Ok(bytes) => Self::parse(&bytes).unwrap_or_else(|e| {
                 tracing::warn!(%e, "state file unreadable, using defaults");
                 if let Err(e) = fs::copy(path, path.with_extension("json.bad")) {
                     tracing::warn!(%e, "could not keep the unreadable state file");
@@ -298,6 +429,56 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layouts_that_went_away_come_back_as_the_same_watch() {
+        use WatchItem as I;
+        let load = |json: &str| State::parse(json.as_bytes()).expect("parses");
+        let s = load(r#"{"wrist_layout":"Clock","haptics":false,"default_opacity":0.7}"#);
+        assert_eq!((s.wrist_layout, s.items()), (WatchLayout::Custom, WatchItems::of(&[I::Date])));
+        assert!(!s.haptics && s.default_opacity == 0.7, "the other settings stay");
+        let s = load(r#"{"wrist_layout":"NoBatteries"}"#);
+        assert_eq!((s.wrist_layout, s.items()), (WatchLayout::Custom, WatchItems::of(&[I::Date, I::Song])));
+        let s = load(r#"{"wrist_layout":"NoBatteries","wrist_media":false}"#);
+        assert_eq!(s.items(), WatchItems::of(&[I::Date]));
+        assert_eq!(load(r#"{"wrist_layout":"Player"}"#).wrist_layout, WatchLayout::Music);
+        assert_eq!(load(r#"{"wrist_layout":"Game"}"#).wrist_layout, WatchLayout::Game);
+        assert_eq!(load("{}"), State::default());
+        assert!(State::parse(b"[1]").is_err() && State::parse(b"{").is_err(), "a damaged file is still reported");
+        let mine = State {
+            wrist_layout: WatchLayout::Custom,
+            wrist_items: Some(WatchItems::of(&[I::Fps, I::Song])),
+            ..State::default()
+        };
+        assert_eq!(State::parse(&serde_json::to_vec(&mine).expect("json")).expect("parses"), mine);
+    }
+
+    #[test]
+    fn custom_items_always_fit_the_watch() {
+        use WatchItem as I;
+        // Every combination reachable by tapping stays within the rows, and the spot beside the time is never shared.
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![WatchItems::default()];
+        while let Some(s) = todo.pop() {
+            if !seen.insert(s.0) {
+                continue;
+            }
+            let rows = s.rows();
+            assert!(rows.len() <= WatchItems::MAX_ROWS && rows.iter().all(|r| r.len() <= 2), "{rows:?}");
+            assert!(!(s.has(I::Batteries) && s.has(I::Date)));
+            let beside = usize::from(s.has(I::Batteries) || s.has(I::Date));
+            assert_eq!(rows.iter().map(Vec::len).sum::<usize>() + beside, s.count(), "every item has a place");
+            todo.extend(I::ALL.map(|i| s.toggled(i)));
+        }
+        let full = WatchItems::of(&[I::Fps, I::CpuLoad, I::GpuLoad, I::Song]);
+        assert!(!full.fits(I::FrameTime) && full.toggled(I::FrameTime) == full, "no room: nothing changes");
+        assert!(full.fits(I::GpuTemp), "it pairs up with the fps");
+        assert_eq!(WatchItems::of(&[I::Fps, I::CpuLoad]).rows(), [[I::Fps, I::CpuLoad]]);
+        assert_eq!(full.rows(), [vec![I::Fps], vec![I::CpuLoad, I::GpuLoad], vec![I::Song]]);
+        for layout in WatchLayout::ALL {
+            assert!(layout.as_items().rows().len() <= WatchItems::MAX_ROWS, "{layout:?}");
+        }
+    }
 
     #[test]
     fn discord_clients_count_as_discord() {

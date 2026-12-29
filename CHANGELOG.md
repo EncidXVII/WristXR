@@ -3,6 +3,25 @@
 All notable changes to WristXR. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions: [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Custom watch layout: add and take away what a glance shows (batteries or the date, fps, GPU temperature, CPU and
+  GPU load, frame times, the song) with + and -, and see the watch while you do. Menu > Watch > Layout > Custom.
+- CPU and GPU frame times in the Performance and Game layouts, in milliseconds. A bar is full at the time one frame
+  has at your headset's refresh rate and turns red above it.
+- GPU temperature for the Custom watch, on Windows and on Linux with cards that report it (not NVIDIA there).
+- A switch for fpsVR's overlay in the menu (Panels > Show) while fpsVR runs.
+
+### Changed
+- The fps on the watch is an average of the last frames, so it no longer jumps about, and it no longer blanks when the
+  newest frame is still on its way to the headset.
+- Clock, No batteries and Player are gone from the layouts. A watch set to Clock or No batteries looks the same as
+  before, now as a Custom one; Player becomes Music.
+
+### Fixed
+- Linux: the laser's pointer dot shows in SteamVR.
+
 ## [0.9.5] - 2026-12-29
 
 ### Fixed

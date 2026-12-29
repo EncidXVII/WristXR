@@ -49,6 +49,7 @@ windows = { version = "0.62", features = [
     "Storage_Streams",
     "UI_Notifications",
     "UI_Notifications_Management",
+    "Wdk_Graphics_Direct3D",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Foundation",

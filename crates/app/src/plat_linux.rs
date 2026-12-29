@@ -35,6 +35,11 @@ pub fn gpu(vr: &mut Vr) -> Result<Gpu, String> {
     Ok(gpu)
 }
 
+/// Linux finds the card in sysfs.
+pub fn adapter(_vr: &Vr) -> Option<u32> {
+    None
+}
+
 /// Hands a texture to an overlay. Call after `Gpu::flush`.
 /// Nothing to wait for: Linux screens never change detail level (see `Detail`).
 pub fn finish(_gpu: &Gpu) {}

@@ -63,6 +63,8 @@ pub struct Load {
     pub cpu: Option<f32>,
     pub ram: Option<f32>,
     pub gpu: Option<f32>,
+    /// Degrees Celsius.
+    pub gpu_temp: Option<f32>,
     /// This process, percent of one core since the previous sample.
     pub own_cpu_percent: f32,
 }
@@ -74,7 +76,7 @@ pub struct Sampler {
 
 impl Default for Sampler {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 
@@ -97,20 +99,35 @@ fn ram() -> Option<f32> {
     (total > 0.0).then_some(1.0 - avail / total)
 }
 
-/// AMD and Intel (xe) GPUs say how busy they are in sysfs; NVIDIA's driver does not.
-fn gpu() -> Option<f32> {
-    let dir = std::fs::read_dir("/sys/class/drm").ok()?;
+/// The graphics cards' sysfs folders.
+fn cards() -> impl Iterator<Item = std::path::PathBuf> {
+    let dir = std::fs::read_dir("/sys/class/drm").into_iter().flatten();
     dir.filter_map(Result::ok)
         .filter(|e| {
             e.file_name().to_string_lossy().starts_with("card") && !e.file_name().to_string_lossy().contains('-')
         })
-        .find_map(|e| std::fs::read_to_string(e.path().join("device/gpu_busy_percent")).ok())
+        .map(|e| e.path().join("device"))
+}
+
+/// AMD and Intel (xe) GPUs say how busy they are in sysfs; NVIDIA's driver does not.
+fn gpu() -> Option<f32> {
+    cards()
+        .find_map(|c| std::fs::read_to_string(c.join("gpu_busy_percent")).ok())
         .and_then(|t| t.trim().parse::<f32>().ok())
         .map(|p| p / 100.0)
 }
 
+/// From the card's hwmon sensor (thousandths of a degree); NVIDIA's driver has none.
+fn gpu_temp() -> Option<f32> {
+    cards()
+        .flat_map(|c| std::fs::read_dir(c.join("hwmon")).into_iter().flatten().filter_map(Result::ok))
+        .find_map(|h| std::fs::read_to_string(h.path().join("temp1_input")).ok()?.trim().parse::<f32>().ok())
+        .map(|t| t / 1000.0)
+}
+
 impl Sampler {
-    pub fn new() -> Self {
+    /// `_adapter` is for Windows; the first card in sysfs is read here.
+    pub fn new(_adapter: Option<u32>) -> Self {
         Self { cpu: cpu_jiffies(), own: (process_cpu_time(), Instant::now()) }
     }
 
@@ -129,7 +146,7 @@ impl Sampler {
         let wall = at0.elapsed().as_secs_f32();
         self.own = (own, Instant::now());
         let own_cpu_percent = if wall > 0.0 { (own - own0).as_secs_f32() / wall * 100.0 } else { 0.0 };
-        Load { cpu, ram: ram(), gpu: gpu(), own_cpu_percent }
+        Load { cpu, ram: ram(), gpu: gpu(), gpu_temp: gpu_temp(), own_cpu_percent }
     }
 }
 

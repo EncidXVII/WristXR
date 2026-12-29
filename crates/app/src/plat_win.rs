@@ -34,6 +34,11 @@ pub fn gpu(vr: &mut Vr) -> Result<Gpu, String> {
     Gpu::new(vr.adapter_index()).map_err(|e| e.to_string())
 }
 
+/// The card SteamVR renders on, for its temperature.
+pub fn adapter(vr: &Vr) -> Option<u32> {
+    vr.adapter_index()
+}
+
 /// Waits until the GPU has drawn everything queued (see `Gpu::finish`).
 pub fn finish(gpu: &Gpu) {
     gpu.finish();

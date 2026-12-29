@@ -74,7 +74,7 @@ fn run(manifest: &std::path::Path) -> GateResult {
     let mut capture = Capture::monitor(&gpu.device, monitor.handle).map_err(err)?;
     let mut wrist = Wrist::new()?;
     let mut timer = GpuTimer::new(&gpu).map_err(err)?;
-    let mut sampler = wxr_sys::Sampler::new();
+    let mut sampler = wxr_sys::Sampler::new(vr.adapter_index());
 
     let mut input = FrameInput::default();
     // Per-hand, per-group overlay priority (some of a hand's controls taken from the game) must be accepted.
@@ -112,6 +112,7 @@ fn run(manifest: &std::path::Path) -> GateResult {
                     cpu: load.cpu,
                     gpu: load.gpu,
                     own_gpu_ms: timer.last_ms(),
+                    ..WristLoad::default()
                 }),
                 ..WristInfo::default()
             });
@@ -214,7 +215,7 @@ fn soak_run(manifest: &std::path::Path, length: Duration) -> GateResult {
     let mut keyboard = wxr_ui::Keyboard::new()?;
     let mut wrist = Wrist::new()?;
     let mut timer = GpuTimer::new(&gpu).map_err(err)?;
-    let mut sampler = wxr_sys::Sampler::new();
+    let mut sampler = wxr_sys::Sampler::new(vr.adapter_index());
     let faces: Vec<wxr_ui::KeyFace> = wxr_core::keyboard::ROWS
         .iter()
         .flat_map(|r| r.iter())
@@ -251,6 +252,7 @@ fn soak_run(manifest: &std::path::Path, length: Duration) -> GateResult {
                     cpu: load.cpu,
                     gpu: load.gpu,
                     own_gpu_ms: timer.last_ms(),
+                    ..WristLoad::default()
                 }),
                 ..WristInfo::default()
             });

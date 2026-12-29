@@ -102,6 +102,20 @@ impl Vr {
         }
     }
 
+    /// Whether fpsVR's in-game overlay is showing; `None` when fpsVR is not running (always without SteamVR).
+    pub fn fpsvr(&self) -> Option<bool> {
+        match self {
+            Self::OpenVr(vr) => vr.fpsvr(),
+            Self::OpenXr(_) => None,
+        }
+    }
+
+    pub fn show_fpsvr(&self, on: bool) {
+        if let Self::OpenVr(vr) = self {
+            vr.show_fpsvr(on);
+        }
+    }
+
     /// OpenXR quads always show their whole swapchain image.
     pub fn set_texture_bounds(&mut self, key: u64, bounds: [f32; 4]) -> Result<(), String> {
         match self {

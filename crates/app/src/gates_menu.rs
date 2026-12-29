@@ -466,6 +466,84 @@ mod tests {
     }
 
     #[test]
+    fn the_watch_is_put_together_in_its_editor() {
+        use wxr_core::state::{WatchItem as I, WatchItems, WatchLayout};
+        let strings = Strings::english().expect("strings");
+        let (mut session, mut panels, screens) = setup();
+        let mut menu = Menu::new().expect("menu");
+        let uv = |(x, y): (f32, f32)| [x / MENU_SIZE.0 as f32, y / MENU_SIZE.1 as f32];
+        // Clicks with the laser on the drawn menu, as in the headset.
+        let mut click = |session: &mut Session, panels: &mut Vec<_>, label: &str| {
+            let m = session.model(panels, &screens, &strings, (0.0, 0.0));
+            menu.set(&m);
+            menu.render();
+            let i = m.find(label).unwrap_or_else(|| panic!("{label} not on {}", m.title));
+            let at = uv(m.center(i).expect("slot"));
+            menu.pointer_move(at);
+            menu.pointer_button(at, true);
+            menu.pointer_button(at, false);
+            menu.take_inputs().into_iter().flat_map(|c| session.input(c, panels, HEAD, &screens)).collect::<Vec<_>>()
+        };
+        session.glance.load = Some(wxr_ui::WristLoad { gpu_temp: Some(64.0), ..Default::default() });
+        session.page = Page::WatchLayouts;
+        click(&mut session, &mut panels, "Custom");
+        assert_eq!((session.page, session.state.wrist_layout), (Page::WatchItems, WatchLayout::Custom));
+        assert_eq!(session.state.items(), WatchItems::of(&[I::Batteries, I::Song]), "it starts from Standard");
+        let places = |s: &Session| {
+            let m = s.model(&panels, &screens, &strings, (0.0, 0.0));
+            m.slots.iter().filter(|s| s.kind == wxr_ui::SlotKind::Chip).map(|s| s.rect).collect::<Vec<_>>()
+        };
+        let before = places(&session);
+        assert_eq!(before.len(), 8);
+        let mut other = panels.clone();
+        for label in ["Date", "FPS", "GPU temp", "CPU load", "GPU load"] {
+            click(&mut session, &mut other, label);
+            assert_eq!(places(&session), before, "nothing moves under the laser");
+        }
+        let full = WatchItems::of(&[I::Date, I::Fps, I::GpuTemp, I::CpuLoad, I::GpuLoad, I::Song]);
+        assert_eq!(session.state.items(), full, "the date took the batteries' place");
+        click(&mut session, &mut other, "Frame time");
+        assert_eq!(session.state.items(), full, "no room for a fourth row");
+        click(&mut session, &mut other, "Song");
+        click(&mut session, &mut other, "Frame time");
+        assert!(session.state.items().has(I::FrameTime) && !session.state.items().has(I::Song));
+        click(&mut session, &mut other, "Back");
+        assert_eq!(session.page, Page::WatchLayouts);
+        click(&mut session, &mut other, "Standard");
+        assert_eq!(session.page, Page::WatchLayouts);
+        click(&mut session, &mut other, "Custom");
+        assert!(session.state.items().has(I::FrameTime), "what was picked is still there");
+        click(&mut session, &mut other, "Back");
+        click(&mut session, &mut other, "Back");
+        click(&mut session, &mut other, "What it shows");
+        assert_eq!(session.page, Page::WatchItems);
+        // A card that does not say how warm it is: nothing to offer.
+        session.state.wrist_items = Some(WatchItems::default());
+        session.glance.load = None;
+        assert_eq!(places(&session).len(), 7);
+    }
+
+    #[test]
+    fn fpsvr_gets_a_switch_only_while_it_runs() {
+        let strings = Strings::english().expect("strings");
+        let (mut session, mut panels, screens) = setup();
+        for id in 20..26 {
+            panels.push(wxr_core::panel::Panel::in_front_of(id, Source::Window(u64::from(id)), HEAD, 0.75));
+        }
+        session.page = Page::Tab(TAB_PANELS);
+        assert_eq!(session.model(&panels, &screens, &strings, (0.0, 0.0)).find("fpsVR"), None);
+        session.fpsvr = Some(true);
+        for on in [false, true] {
+            let m = session.model(&panels, &screens, &strings, (0.0, 0.0));
+            assert!(m.slots.iter().all(|s| s.rect.y + s.rect.h <= 536.0), "clear of the footer");
+            let i = m.find("fpsVR").expect("switch");
+            assert_eq!(m.slots[i].on, !on);
+            let fx = session.input(wxr_ui::MenuInput::Slot(i), &mut panels, HEAD, &screens);
+            assert_eq!((fx, session.fpsvr), (vec![Effect::FpsVr(on)], Some(on)));
+        }
+    }
+
+    #[test]
     fn about_links_open_in_the_browser_and_nothing_overlaps() {
         let strings = Strings::english().expect("strings");
         let (mut session, mut panels, screens) = setup();
@@ -526,7 +604,7 @@ mod tests {
     fn menu_views_match_snapshots() {
         let strings = Strings::english().expect("strings");
         let (mut session, panels, screens) = setup();
-        let pages: [(&str, Page); 14] = [
+        let pages: [(&str, Page); 15] = [
             ("first_hand", Page::FirstHand),
             ("first_monitor", Page::FirstMonitor),
             ("first_keyboard", Page::FirstKeyboard),
@@ -538,6 +616,7 @@ mod tests {
             ("tab_setup", Page::Tab(TAB_SETUP)),
             ("windows", Page::Windows(0)),
             ("watch_layouts", Page::WatchLayouts),
+            ("watch_items", Page::WatchItems),
             ("theme", Page::Theme),
             ("controls", Page::Controls),
             ("about", Page::About),
@@ -640,6 +719,8 @@ mod tests {
                 target_fps: Some(90.0),
                 cpu: Some(0.23),
                 gpu: Some(0.67),
+                gpu_temp: Some(64.0),
+                frame_ms: Some([4.2, 8.6]),
                 own_gpu_ms: 0.012,
             }),
             volume: Some((0.62, false)),
@@ -677,17 +758,33 @@ mod tests {
             let px = wrist.render().expect("wrist render").to_vec();
             save(name, wxr_ui::WRIST_SIZE, &px, height);
         }
+        // The Custom watch and its editor.
+        {
+            use wxr_core::state::{WatchItem as I, WatchItems, WatchLayout};
+            let items = WatchItems::of(&[I::Batteries, I::Fps, I::GpuTemp, I::CpuLoad, I::GpuLoad]);
+            let custom = WristInfo { layout: WatchLayout::Custom, items, ..info.clone() };
+            wrist.set(&custom);
+            let px = wrist.render().expect("wrist render").to_vec();
+            save("wrist-custom", wxr_ui::WRIST_SIZE, &px, wrist.height());
+            session.glance = custom;
+            session.state.wrist_layout = WatchLayout::Custom;
+            session.state.wrist_items = Some(items);
+            session.page = Page::WatchItems;
+            menu.set(&session.model(&panels, &screens, &strings, (0.05, 1.2)));
+            let px = menu.render().expect("menu render").to_vec();
+            save("menu-watch-custom", MENU_SIZE, &px, MENU_SIZE.1);
+        }
         // Every closed layout with a song playing, and the open watch's Add list.
-        for layout in wxr_ui::WatchLayout::ALL {
+        for layout in wxr_ui::WatchLayout::ALL.into_iter().filter(|l| *l != wxr_ui::WatchLayout::Custom) {
             let shot = WristInfo { layout, media: Some(song.clone()), lowest_tracker: Some(0.9), ..info.clone() };
             wrist.set(&shot);
             let px = wrist.render().expect("wrist render").to_vec();
             let name = format!("wrist-layout-{}", strings.get(layout.ids().0, &[]).to_lowercase().replace(' ', "-"));
-            save(&name, wxr_ui::WRIST_SIZE, &px, 240);
+            save(&name, wxr_ui::WRIST_SIZE, &px, wrist.height().max(240));
             // And with nothing playing, the way the watch looks most of the time.
             wrist.set(&WristInfo { media: None, ..shot });
             let px = wrist.render().expect("wrist render").to_vec();
-            save(&format!("{name}-quiet"), wxr_ui::WRIST_SIZE, &px, 240);
+            save(&format!("{name}-quiet"), wxr_ui::WRIST_SIZE, &px, wrist.height().max(240));
         }
         wrist.set(&WristInfo { expanded: true, ..info.clone() });
         let px = wrist.render().expect("wrist render").to_vec();
@@ -808,6 +905,8 @@ mod tests {
                 target_fps: Some(144.0),
                 cpu: Some(1.0),
                 gpu: Some(1.0),
+                gpu_temp: Some(104.0),
+                frame_ms: Some([123.4, 99.9]),
                 own_gpu_ms: 12.345,
             }),
             volume: Some((1.0, true)),
@@ -821,7 +920,19 @@ mod tests {
             wrist.set(&WristInfo { layout, ..info.clone() });
             let px = wrist.render().expect("wrist render").to_vec();
             let name = format!("wrist-{}", strings.get(layout.ids().0, &[]).to_lowercase().replace(' ', "-"));
-            save(&name, wxr_ui::WRIST_SIZE, &px, 240);
+            save(&name, wxr_ui::WRIST_SIZE, &px, wrist.height().max(240));
+        }
+        {
+            use wxr_core::state::{WatchItem as I, WatchItems, WatchLayout};
+            for (name, items) in [
+                ("wrist-custom", [I::Fps, I::GpuTemp, I::FrameTime, I::Song]),
+                ("wrist-custom-load", [I::Date, I::Fps, I::CpuLoad, I::GpuLoad]),
+            ] {
+                let quiet = WristInfo { controllers: [Some(1.0); 2], lowest_tracker: None, ..info.clone() };
+                wrist.set(&WristInfo { layout: WatchLayout::Custom, items: WatchItems::of(&items), ..quiet });
+                let px = wrist.render().expect("wrist render").to_vec();
+                save(name, wxr_ui::WRIST_SIZE, &px, wrist.height());
+            }
         }
         let toast = Some(("Vesktop".into(), "A Very Long Display Name".into(), MESSAGE.into()));
         wrist.set(&WristInfo { toast, ..info.clone() });

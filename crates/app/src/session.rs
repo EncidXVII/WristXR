@@ -13,10 +13,11 @@ use wxr_core::panel::{
     Anchor, Anchors, BANNER_ID, DEFAULT_DISTANCE_M, DEFAULT_WIDTH_M, Hand, MAX_WIDTH_M, MENU_ID, MIN_WIDTH_M, Panel,
     PixelRect, Source, TOOLBAR_ID, TOOLBAR_WIDTH_M, yaw_frame,
 };
-use wxr_core::state::{Accent, NotifyFrom, State, WatchLayout};
+use wxr_core::state::{Accent, NotifyFrom, State, WatchItem, WatchItems, WatchLayout};
 use wxr_ui::{
     BANNER_SIZE, Col, Layout, MENU_SIZE, Menu, MenuInput, MenuModel, ROW_H, Slot, SlotKind, Strings, TOOLBAR_SIZE, Tab,
-    Tone, ToolButton, ToolInput, ToolKind, Toolbar, ToolbarLayout, ToolbarModel, WRIST_SIZE, icons,
+    Tone, ToolButton, ToolInput, ToolKind, Toolbar, ToolbarLayout, ToolbarModel, WRIST_SIZE, WristInfo, WristMedia,
+    icons,
 };
 
 /// The opacity slider runs from this to fully opaque.
@@ -82,6 +83,8 @@ pub enum Page {
     Windows(usize),
     /// Watch > Layout: what the closed watch shows.
     WatchLayouts,
+    /// Watch > Layout > Custom: what that watch is made of.
+    WatchItems,
     /// Setup > Theme: accent colours.
     Theme,
     /// Setup > Controls: what every button does.
@@ -95,7 +98,7 @@ impl Page {
     fn tab(self) -> usize {
         match self {
             Self::Tab(i) => i.min(TABS - 1),
-            Self::WatchLayouts => TAB_WATCH,
+            Self::WatchLayouts | Self::WatchItems => TAB_WATCH,
             Self::Theme | Self::Controls | Self::About => TAB_SETUP,
             _ => TAB_PANELS,
         }
@@ -103,7 +106,10 @@ impl Page {
 
     /// A sub-page that opens from a rail page (closing the menu goes back to that page).
     fn sub(self) -> bool {
-        matches!(self, Self::Windows(_) | Self::WatchLayouts | Self::Theme | Self::Controls | Self::About)
+        matches!(
+            self,
+            Self::Windows(_) | Self::WatchLayouts | Self::WatchItems | Self::Theme | Self::Controls | Self::About
+        )
     }
 }
 
@@ -130,6 +136,8 @@ pub enum Effect {
     Rebind,
     /// Open this web page in the desktop's browser.
     OpenUrl(&'static str),
+    /// Show or hide fpsVR's overlay.
+    FpsVr(bool),
 }
 
 /// What a menu slot does (kept for the slots last drawn, so a click acts on what the user saw).
@@ -164,6 +172,9 @@ pub enum Act {
     WristFade,
     OpenLayouts,
     Layout(WatchLayout),
+    OpenItems,
+    Item(WatchItem),
+    FpsVr,
     OpenTheme,
     Accent(Accent),
     OpenControls,
@@ -236,6 +247,10 @@ pub struct Session {
     pub imported: bool,
     /// False when another app holds the notification port (shown on the Watch page).
     pub notifications_ok: bool,
+    /// fpsVR's overlay is showing; `None` while fpsVR is not running (kept by the app).
+    pub fpsvr: Option<bool>,
+    /// The watch's numbers as last shown, for the picture in its editor (kept by the app).
+    pub glance: WristInfo,
     /// Quit waits for its confirming second tap.
     armed: bool,
     /// Screens, windows and keyboard are faded out (double-tap left menu, or the Overlay switch).
@@ -350,6 +365,8 @@ impl Session {
             menu_hovered: false,
             imported: false,
             notifications_ok: true,
+            fpsvr: None,
+            glance: WristInfo::default(),
             armed: false,
             hidden: false,
             windows: Vec::new(),
@@ -910,6 +927,24 @@ impl Session {
         }
     }
 
+    /// The Custom watch for its editor: with your own numbers, and a stand-in song while nothing plays.
+    fn watch_picture(&self, items: WatchItems) -> WristInfo {
+        let stand_in =
+            || WristMedia { title: "Falling Man".into(), artist: "Blonde Redhead".into(), ..Default::default() };
+        let mut media = self.glance.media.clone().unwrap_or_else(stand_in);
+        media.cover = None;
+        media.position = 0.0;
+        WristInfo {
+            layout: WatchLayout::Custom,
+            items,
+            preview: true,
+            expanded: false,
+            toast: None,
+            media: Some(media),
+            ..self.glance.clone()
+        }
+    }
+
     /// What the menu shows now. `cost` is (GPU ms, CPU %) of this overlay.
     pub fn model(&self, panels: &[Panel], monitors: &[MonitorInfo], s: &Strings, cost: (f32, f32)) -> MenuModel {
         let t = |id: &str| s.get(id, &[]);
@@ -999,24 +1034,29 @@ impl Session {
                 ];
                 l.rows(Col::Left, rows, ROW_H);
                 l.label(Col::Right, t("menu-show"));
-                let rows = vec![
+                let mut rows = vec![
                     add(&mut acts, Act::Screens, toggle(t("menu-screens"), !self.hidden)),
                     add(&mut acts, Act::Keyboard, toggle(t("menu-keyboard"), visible(Source::Keyboard))),
                 ];
+                if let Some(on) = self.fpsvr {
+                    rows.push(add(&mut acts, Act::FpsVr, toggle(t("menu-fpsvr"), on)));
+                }
+                // fpsVR's row takes the place of one under "Open now".
+                let listed = OPEN_NOW_ROWS - usize::from(self.fpsvr.is_some());
                 l.rows(Col::Right, rows, ROW_H);
                 l.label(Col::Right, t("menu-open-now"));
                 let open: Vec<&Panel> =
                     panels.iter().filter(|p| matches!(p.source, Source::Monitor(_) | Source::Window(_))).collect();
                 // Rows are placed first, then their close buttons.
                 let (mut items, mut row_acts, mut button_acts) = (Vec::new(), Vec::new(), Vec::new());
-                for p in open.iter().take(OPEN_NOW_ROWS) {
+                for p in open.iter().take(listed) {
                     let item = Slot::new(SlotKind::Item, self.panel_name(p, s)).on(p.visible && !self.hidden);
                     items.push((item, Some(Slot::new(SlotKind::IconButton, "").icon(icons::CLOSE))));
                     row_acts.push(Act::None);
                     button_acts.push(Act::ClosePanel(p.id));
                 }
-                if open.len() > OPEN_NOW_ROWS {
-                    let more = s.get("menu-open-more", &[("n", (open.len() - OPEN_NOW_ROWS).to_string())]);
+                if open.len() > listed {
+                    let more = s.get("menu-open-more", &[("n", (open.len() - listed).to_string())]);
                     items.push((Slot::new(SlotKind::Item, more), None));
                     row_acts.push(Act::None);
                 }
@@ -1099,14 +1139,22 @@ impl Session {
                 l.label(Col::Left, t("menu-watch-glance"));
                 let (name, _) = self.state.wrist_layout.ids();
                 let layout = row(t("menu-watch-layout")).value(format!("{} ›", t(name)));
-                l.rows(Col::Left, vec![add(&mut acts, Act::OpenLayouts, layout)], ROW_H);
-                l.label(Col::Left, t("menu-watch-shows"));
-                let rows = vec![
-                    add(&mut acts, Act::WristBattery, toggle(t("menu-wrist-battery"), self.state.wrist_battery)),
-                    add(&mut acts, Act::WristMedia, toggle(t("menu-wrist-media"), self.state.wrist_media)),
-                    add(&mut acts, Act::WristLoad, toggle(t("menu-wrist-load"), self.state.wrist_load)),
-                ];
+                let mut rows = vec![add(&mut acts, Act::OpenLayouts, layout)];
+                // Custom says itself what it shows; the switches below are for the ready-made layouts.
+                if self.state.wrist_layout == WatchLayout::Custom {
+                    let items = row(t("menu-watch-items")).value(format!("{} ›", self.state.items().count()));
+                    rows.push(add(&mut acts, Act::OpenItems, items));
+                }
                 l.rows(Col::Left, rows, ROW_H);
+                if self.state.wrist_layout != WatchLayout::Custom {
+                    l.label(Col::Left, t("menu-watch-shows"));
+                    let rows = vec![
+                        add(&mut acts, Act::WristBattery, toggle(t("menu-wrist-battery"), self.state.wrist_battery)),
+                        add(&mut acts, Act::WristMedia, toggle(t("menu-wrist-media"), self.state.wrist_media)),
+                        add(&mut acts, Act::WristLoad, toggle(t("menu-wrist-load"), self.state.wrist_load)),
+                    ];
+                    l.rows(Col::Left, rows, ROW_H);
+                }
                 l.label(Col::Right, t("menu-watch-behaves"));
                 let rows = vec![add(&mut acts, Act::WristFade, toggle(t("menu-wrist-fade"), self.state.wrist_fade))];
                 l.rows(Col::Right, rows, ROW_H);
@@ -1116,18 +1164,46 @@ impl Session {
                 let mut l = Layout::rail(t("menu-layout-title"));
                 l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
                 l.hint(t("menu-layout-hint"));
-                let rows = WatchLayout::ALL
-                    .iter()
-                    .map(|&layout| {
-                        let (name, hint) = layout.ids();
-                        let choice =
-                            Slot::new(SlotKind::Choice, t(name)).value(t(hint)).on(layout == self.state.wrist_layout);
-                        add(&mut acts, Act::Layout(layout), choice)
-                    })
-                    .collect();
-                // Nine layouts: rows at the 48 px floor so the footer still fits.
-                l.rows(Col::Full, rows, 48.0);
+                // Custom, the one you make yourself, stands apart from the ready-made ones.
+                for custom in [false, true] {
+                    let rows = WatchLayout::ALL
+                        .iter()
+                        .filter(|l| (**l == WatchLayout::Custom) == custom)
+                        .map(|&layout| {
+                            let (name, hint) = layout.ids();
+                            let on = layout == self.state.wrist_layout;
+                            let choice = Slot::new(SlotKind::Choice, t(name)).value(t(hint)).on(on);
+                            add(&mut acts, Act::Layout(layout), choice)
+                        })
+                        .collect();
+                    l.rows(Col::Full, rows, 56.0);
+                }
                 l.footer(t("layout-footer"), None);
+                l.finish()
+            }
+            Page::WatchItems => {
+                let mut l = Layout::rail(t("layout-custom"));
+                l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
+                let items = self.state.items();
+                l.hint(match WatchItems::MAX_ROWS - items.rows().len() {
+                    0 => t("layout-full"),
+                    1 => t("layout-room-one"),
+                    n => s.get("layout-room", &[("n", n.to_string())]),
+                });
+                l.stage(self.watch_picture(items));
+                let temp = self.glance.load.as_ref().is_some_and(|l| l.gpu_temp.is_some());
+                for line in WatchItem::ALL.chunks(4) {
+                    let chips = line
+                        .iter()
+                        // Not offered on a card that does not report it.
+                        .filter(|i| **i != WatchItem::GpuTemp || temp || items.has(**i))
+                        .map(|&i| {
+                            let chip = Slot::new(SlotKind::Chip, t(i.id())).on(items.has(i)).enabled(items.fits(i));
+                            add(&mut acts, Act::Item(i), chip)
+                        })
+                        .collect();
+                    l.chips(chips);
+                }
                 l.finish()
             }
             Page::Theme => {
@@ -1480,6 +1556,7 @@ impl Session {
                     self.page = Page::Windows(page + 1);
                 }
             }
+            Act::Back if self.page == Page::WatchItems => self.page = Page::WatchLayouts,
             Act::Back => self.page = Page::Tab(self.page.tab()),
             Act::NotifyFrom(from) => {
                 if from != self.state.notify_from {
@@ -1506,7 +1583,20 @@ impl Session {
             Act::WristLoad => self.state.wrist_load = !self.state.wrist_load,
             Act::WristFade => self.state.wrist_fade = !self.state.wrist_fade,
             Act::OpenLayouts => self.page = Page::WatchLayouts,
-            Act::Layout(layout) => self.state.wrist_layout = layout,
+            Act::Layout(layout) => {
+                if layout == WatchLayout::Custom {
+                    self.state.wrist_items = Some(self.state.items());
+                    self.page = Page::WatchItems;
+                }
+                self.state.wrist_layout = layout;
+            }
+            Act::OpenItems => self.page = Page::WatchItems,
+            Act::Item(item) => self.state.wrist_items = Some(self.state.items().toggled(item)),
+            Act::FpsVr => {
+                let on = !self.fpsvr.unwrap_or(true);
+                self.fpsvr = self.fpsvr.map(|_| on);
+                fx.push(Effect::FpsVr(on));
+            }
             Act::OpenTheme => self.page = Page::Theme,
             Act::OpenControls => self.page = Page::Controls,
             Act::HoldRightClick => self.state.hold_right_click = !self.state.hold_right_click,

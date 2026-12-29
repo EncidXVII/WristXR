@@ -4,7 +4,7 @@
 //! In-VR menu: a side rail of pages and grouped lists (rows, switches, segmented choices). The app builds each
 //! page with [`Layout`], which also decides where every control sits, so tests can click them; this view only
 //! draws the model and reports which tab or slot was clicked.
-use crate::{Canvas, ensure_platform};
+use crate::{Canvas, HEADER_H, TILE_STEP, WRIST_SIZE, WatchItems, Wrist, WristInfo, ensure_platform};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -40,6 +40,11 @@ slint::slint! {
         in property <[GroupView]> groups;
         in property <[LabelView]> labels;
         in property <[SlotView]> slots;
+        // The watch editor: the picture of the watch, and an outline for each row still free.
+        in property <image> picture;
+        in property <int> picture-x;
+        in property <int> picture-y;
+        in property <[GroupView]> outlines;
         in property <string> close-icon;
         // Off: switches flip at once (Windows "Animation effects" off, tests).
         in property <bool> motion;
@@ -109,6 +114,14 @@ slint::slint! {
             border-radius: g.inset ? 12px : 16px;
             background: g.inset ? #0B0B0C : #1D1D20;
         }
+        for o in root.outlines : Rectangle {
+            x: o.x * 1px; y: o.y * 1px; width: o.w * 1px; height: o.h * 1px;
+            border-radius: 18px; border-width: 2px; border-color: #2A2A2E;
+        }
+        if root.picture.width > 0 : Image {
+            x: root.picture-x * 1px; y: root.picture-y * 1px; source: root.picture;
+            width: root.picture.width * 1px; height: root.picture.height * 1px;
+        }
         for l in root.labels : Text {
             x: l.x * 1px; y: l.y * 1px; width: l.w * 1px; height: l.h * 1px;
             text: l.text; font-size: 24px; wrap: l.wrap ? word-wrap : no-wrap; overflow: elide;
@@ -120,12 +133,13 @@ slint::slint! {
             x: s.x * 1px; y: s.y * 1px; width: s.w * 1px; height: s.h * 1px;
             visible: s.kind != 10;
             opacity: s.enabled || s.kind == 4 || s.kind == 7 || s.kind == 13 ? 1.0 : 0.4;
-            border-radius: s.kind == 2 ? 9px : s.kind == 5 ? 12px : s.kind == 8 ? 14px : 16px;
+            border-radius: s.kind == 14 ? 22px : s.kind == 2 ? 9px : s.kind == 5 ? 12px : s.kind == 8 ? 14px : 16px;
             border-width: s.kind == 3 && !s.on ? 2px : s.kind == 12 && s.on ? 3px : 0px;
             border-color: s.kind == 12 ? #F5F5F7 : #FF5A3C;
             background: s.kind == 2 && s.on ? #F5F5F7
                 : s.kind == 3 && s.on ? #FF5A3C
                 : s.kind == 6 && s.on ? Theme.accent
+                : s.kind == 14 ? (touch.pressed && s.enabled ? #444449 : touch.has-hover && s.enabled ? #38383D : s.on ? #2A2A2E : #1D1D20)
                 // Pressed answers on trigger-down, before the click lands on release.
                 : touch.pressed && s.enabled ? (s.kind == 3 ? #45201A : #36363B)
                 : touch.has-hover && s.enabled ? #2A2A2E
@@ -203,6 +217,17 @@ slint::slint! {
                 font-weight: s.on || s.kind == 3 ? 700 : 400;
                 color: s.on ? #0B0B0C : s.kind == 3 ? #FF5A3C : s.kind == 2 ? #A8A8AF : #F5F5F7;
             }
+            // Chip: a sign for what a tap does (+ adds, - takes away) and the name, always in one weight so that
+            // nothing shifts.
+            if s.kind == 14 : Path {
+                x: 12px; y: 11px; width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24;
+                commands: s.on ? "M5 12h14" : "M12 5v14 M5 12h14"; fill: transparent; stroke-width: 2.2px;
+                stroke: s.on ? Theme.accent : #A8A8AF;
+            }
+            if s.kind == 14 : Text {
+                x: 40px; width: parent.width - 50px; height: parent.height; text: s.label; font-size: 24px;
+                font-weight: 600; color: s.on ? #F5F5F7 : #A8A8AF; vertical-alignment: center; overflow: elide;
+            }
             if s.kind == 5 || s.kind == 8 : Path {
                 width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24;
                 commands: s.icon; fill: transparent; stroke-width: 2.2px;
@@ -257,6 +282,8 @@ pub enum SlotKind {
     Swatch = 12,
     /// Read-only row: a control (label) and what it does (value).
     Control = 13,
+    /// Something to add or take away, side by side with others; `on` = it is there.
+    Chip = 14,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -363,6 +390,13 @@ pub struct Tab {
     pub badge: usize,
 }
 
+/// A picture of the closed watch, and where its top left corner goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub at: (f32, f32),
+    pub watch: WristInfo,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuModel {
     /// Empty during first run (no rail).
@@ -375,6 +409,9 @@ pub struct MenuModel {
     pub groups: Vec<Group>,
     pub labels: Vec<Label>,
     pub slots: Vec<Slot>,
+    pub picture: Option<Picture>,
+    /// Outlined empty places.
+    pub outlines: Vec<Rect>,
 }
 
 impl MenuModel {
@@ -595,6 +632,41 @@ impl Layout {
         ids
     }
 
+    /// The watch as it is being put together, life-size on a card, with an outline where each free row would go.
+    pub fn stage(&mut self, watch: WristInfo) {
+        const H: f32 = 388.0;
+        let (x, y, w) = (self.x, self.top(Col::Full), self.w);
+        self.model.groups.push(Group { rect: Rect { x, y, w, h: H }, inset: false });
+        let at = (x + (w - WRIST_SIZE.0 as f32) / 2.0, y + 12.0);
+        let used = watch.items.rows().len();
+        // A little lower than the row itself would sit, so it stays clear of the card above it.
+        self.model.outlines = (used..WatchItems::MAX_ROWS)
+            .map(|i| Rect { x: at.0 + 12.0, y: at.1 + HEADER_H + 10.0 + i as f32 * TILE_STEP, w: 536.0, h: 68.0 })
+            .collect();
+        self.model.picture = Some(Picture { at, watch });
+        self.advance(Col::Full, y + H + 12.0);
+    }
+
+    /// One line of chips over the whole width, each about as wide as its name.
+    pub fn chips(&mut self, chips: Vec<Slot>) -> Vec<usize> {
+        const GAP: f32 = 8.0;
+        let y = self.top(Col::Full);
+        let natural = |c: &Slot| 50.0 + 12.5 * c.label.chars().count() as f32;
+        let n = chips.len().max(1) as f32;
+        let spare = (self.w - GAP * (n - 1.0) - chips.iter().map(natural).sum::<f32>()) / n;
+        let mut x = self.x;
+        let ids = chips
+            .into_iter()
+            .map(|c| {
+                let rect = Rect { x, y, w: natural(&c) + spare, h: 44.0 };
+                x += rect.w + GAP;
+                self.place(Slot { kind: SlotKind::Chip, ..c }, rect)
+            })
+            .collect();
+        self.advance(Col::Full, y + 44.0 + GAP);
+        ids
+    }
+
     /// Bottom bar: a note on the left and, optionally, a button on the right.
     pub fn footer(&mut self, note: impl Into<String>, button: Option<Slot>) -> Option<usize> {
         let h = 64.0;
@@ -623,6 +695,9 @@ pub struct Menu {
     shown: MenuModel,
     /// Kept across updates of the same page, so a flipped switch slides instead of being redrawn from scratch.
     slots: Rc<VecModel<SlotView>>,
+    /// Draws the watch editor's picture; made when it is first needed.
+    watch: Option<Wrist>,
+    accent: Option<u32>,
 }
 
 fn px(v: f32) -> i32 {
@@ -646,12 +721,43 @@ impl Menu {
         view.set_motion(crate::motion());
         let slots = Rc::new(VecModel::default());
         view.set_slots(ModelRc::from(slots.clone()));
-        Ok(Self { view, canvas, inputs, shown: MenuModel::default(), slots })
+        Ok(Self { view, canvas, inputs, shown: MenuModel::default(), slots, watch: None, accent: None })
     }
 
     /// Accent colour (0xRRGGBB), from Setup > Theme.
-    pub fn set_accent(&self, rgb: u32) {
+    pub fn set_accent(&mut self, rgb: u32) {
         self.view.global::<Theme>().set_accent(crate::rgb(rgb));
+        self.accent = Some(rgb);
+        if let Some(w) = &self.watch {
+            w.set_accent(rgb);
+        }
+    }
+
+    fn draw_picture(&mut self, picture: Option<&Picture>) -> Result<(), String> {
+        let Some(p) = picture else {
+            self.view.set_picture(slint::Image::default());
+            return Ok(());
+        };
+        if self.watch.is_none() {
+            let w = Wrist::still()?;
+            if let Some(rgb) = self.accent {
+                w.set_accent(rgb);
+            }
+            self.watch = Some(w);
+        }
+        let Some(watch) = &mut self.watch else { return Ok(()) };
+        watch.set(&p.watch);
+        let height = watch.height();
+        if let Some(bgra) = watch.render() {
+            let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(WRIST_SIZE.0, height);
+            for (out, &[b, g, r, a]) in px.make_mut_slice().iter_mut().zip(bgra.as_chunks::<4>().0) {
+                *out = slint::Rgba8Pixel { r, g, b, a };
+            }
+            self.view.set_picture(slint::Image::from_rgba8_premultiplied(px));
+        }
+        self.view.set_picture_x(px(p.at.0));
+        self.view.set_picture_y(px(p.at.1));
+        Ok(())
     }
 
     /// Updates the view; a no-op when nothing changed.
@@ -675,6 +781,17 @@ impl Menu {
             .map(|g| GroupView { x: px(g.rect.x), y: px(g.rect.y), w: px(g.rect.w), h: px(g.rect.h), inset: g.inset })
             .collect();
         self.view.set_groups(ModelRc::new(VecModel::from(groups)));
+        if m.picture != self.shown.picture
+            && let Err(e) = self.draw_picture(m.picture.as_ref())
+        {
+            tracing::warn!(%e, "no picture of the watch");
+        }
+        let outlines: Vec<GroupView> = m
+            .outlines
+            .iter()
+            .map(|r| GroupView { x: px(r.x), y: px(r.y), w: px(r.w), h: px(r.h), inset: false })
+            .collect();
+        self.view.set_outlines(ModelRc::new(VecModel::from(outlines)));
         let labels: Vec<LabelView> = m
             .labels
             .iter()
