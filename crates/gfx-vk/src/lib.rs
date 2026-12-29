@@ -295,6 +295,7 @@ impl Gpu {
         xr.start(vk, Box::new(dev.clone()))?;
         // The stand-in layer for frames with nothing else to show: clear.
         let blank = self.texture(1, 1, None)?;
+        self.ensure_uploaded(&blank)?;
         self.submit_xr(xr, wxr_vr::BLANK_KEY, &blank)
     }
 
@@ -801,8 +802,18 @@ impl Gpu {
         }
     }
 
-    /// Hands `tex` to the overlay `key`. Call after `flush`.
+    /// A texture made this frame (the cursor at start, after an accent change) has not been uploaded yet: the runtime
+    /// would copy an empty image, and one that is handed over only once would stay empty.
+    fn ensure_uploaded(&self, tex: &Tex) -> Result<()> {
+        if !tex.0.initialised.get() {
+            self.flush();
+        }
+        if tex.0.initialised.get() { Ok(()) } else { Err("texture not uploaded".into()) }
+    }
+
+    /// Hands `tex` to the overlay `key`. Uploads it first if no `flush` has yet.
     pub fn submit(&self, vr: &mut Vr, key: u64, tex: &Tex) -> std::result::Result<(), String> {
+        self.ensure_uploaded(tex)?;
         let vr = match vr {
             Vr::OpenVr(vr) => vr,
             Vr::OpenXr(xr) => return self.submit_xr(xr, key, tex),
@@ -823,15 +834,8 @@ impl Gpu {
         vr.set_texture_vulkan(key, &mut data)
     }
 
-    /// OpenXR: copies `tex` into the overlay's swapchain image and releases it to the runtime.
+    /// OpenXR: copies `tex` (uploaded) into the overlay's swapchain image and releases it to the runtime.
     fn submit_xr(&self, xr: &mut OpenXr, key: u64, tex: &Tex) -> Result<()> {
-        // A texture made this frame (the cursor at start, after an accent change) has not been uploaded yet.
-        if !tex.0.initialised.get() {
-            self.flush();
-        }
-        if !tex.0.initialised.get() {
-            return Err("texture not uploaded".into());
-        }
         let image = xr.acquire(key, tex.0.w, tex.0.h)?;
         let copied = self.copy_to(tex, vk::Image::from_raw(image));
         // Released even when the copy failed, so the swapchain is never left holding an image.
