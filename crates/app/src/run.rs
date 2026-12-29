@@ -494,7 +494,9 @@ pub fn run() -> Result<(), String> {
         }
         let watch = match engine.panels.iter().find(|p| p.source == Source::Wrist) {
             Some(w) if session.state.wrist_fade && !wrist_expanded && toast.is_none() => {
-                f32::from(u8::from(glance.update(head_now, w.world_pose(&poses), dt)))
+                // Where it sits, not where it still comes back from after it was open.
+                let place = Panel { lift: 0.0, ..*w }.world_pose(&poses);
+                f32::from(u8::from(glance.update(head_now, place, dt)))
             }
             _ => 1.0,
         };
@@ -612,7 +614,11 @@ pub fn run() -> Result<(), String> {
         }
         wrist_hovered = over_wrist;
         // Only the time row opens the watch, so the glance strip's pause button works without opening it.
-        if holds_open {
+        // Raised, it stays open while the other hand moves it: closing would take it out from under the grip.
+        let raised_in_hand = wrist_expanded
+            && session.state.wrist_centered
+            && engine.panels.iter().any(|p| p.source == Source::Wrist && engine.grabbed() == Some(p.id));
+        if holds_open || raised_in_hand {
             wrist_seen = Some(now);
         }
         let expanded = wrist_seen.is_some_and(|t| now.saturating_sub(t) <= WRIST_LINGER_MS);
@@ -638,6 +644,10 @@ pub fn run() -> Result<(), String> {
                 WristInput::HideAll => {
                     session.toggle_hidden(&mut engine.panels, head_now);
                     dirty = Some(Instant::now());
+                }
+                WristInput::FpsVr => {
+                    wrist_effects.extend(session.toggle_fpsvr());
+                    menu_dirty = true;
                 }
                 WristInput::Inbox => {
                     session.open_menu_at(Page::Tab(TAB_INBOX), &mut engine.panels, head_now);
@@ -1010,6 +1020,8 @@ pub fn run() -> Result<(), String> {
             wrist.set(&WristInfo {
                 hidden: session.hidden,
                 keyboard: keyboard_out,
+                fpsvr: session.fpsvr,
+                centered: session.state.wrist_centered,
                 unread,
                 volume,
                 add,
@@ -1105,6 +1117,15 @@ pub fn run() -> Result<(), String> {
         }
         if let Some(px) = banner.render() {
             upload(px, Source::Banner, BANNER_SIZE.0, &mut surfaces);
+        }
+        // With the picture it belongs to. The laser's dot was found before the watch moved: it stays where it was.
+        if let Some(w) = engine.panels.iter_mut().find(|p| p.source == Source::Wrist) {
+            let lift = wrist.lift() * w.width_m / WRIST_SIZE.0 as f32;
+            let by = (lift - w.lift) / w.height_m();
+            w.lift = lift;
+            for (_, uv) in cursors.iter_mut().flatten().filter(|c| c.0 == w.id) {
+                uv[1] += by;
+            }
         }
         for p in &engine.panels {
             let world = p.world_pose(&poses);

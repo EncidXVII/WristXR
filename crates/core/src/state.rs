@@ -312,6 +312,8 @@ pub struct State {
     pub update_check: bool,
     /// The watch shows only while you look at it.
     pub wrist_fade: bool,
+    /// The watch opens up and down from where it is, not only down.
+    pub wrist_centered: bool,
     pub wrist_battery: bool,
     /// Game fps and CPU / GPU load on the watch.
     pub wrist_load: bool,
@@ -350,6 +352,7 @@ impl Default for State {
             haptics: true,
             update_check: true,
             wrist_fade: true,
+            wrist_centered: false,
             wrist_battery: true,
             wrist_load: false,
             wrist_media: true,

@@ -73,7 +73,7 @@ way until you need it: double-tap one button to hide it all. No account, no tele
   and opening the watch looks the same in all of them.
 - **Or your own**: Custom shows the time and what you add with + and take away with -: batteries or the date, fps,
   GPU temperature, CPU and GPU load, frame times, the song. The menu shows the watch while you put it together.
-- **fpsVR**: while it runs, a switch in the menu shows or hides its overlay.
+- **fpsVR**: while it runs, a switch on the watch and in the menu shows or hides its overlay.
 - **Themes**: eight accent colours (Lime, Mint, Aqua, Sky, Violet, Pink, Amber, White) in Setup > Theme.
 - **Notifications on your wrist**: messages from Discord, Telegram and any other app's Windows notifications
   pop up with a buzz as a banner low in your view (who, the app, and up to three lines of the message; lasers pass
@@ -187,9 +187,10 @@ Run one overlay at a time: two overlays fight over the same controller input and
 - **Toolbar Reset** puts a panel back in front of you; **Menu > Reset layout** arranges all screens and windows
   in an arc in front of you.
 - **Watch**: look at your wrist to see it; its pause button works as is. Point at the time with the other hand
-  to open the player, volume and quick switches. It grows downward, so nothing moves under your laser. Add >
-  Window lists your windows on the watch; pick one and it opens in front of you. Menu > Watch > Layout picks
-  what the glance shows; Custom there lets you choose each part.
+  to open the player, volume and quick switches. It grows downward, so nothing moves under your laser; with Menu >
+  Watch > Open both ways it grows around its middle instead. Add > Window lists your windows on the watch; pick
+  one and it opens in front of you. Menu > Watch > Layout picks what the glance shows; Custom there lets you choose
+  each part.
 - **Keyboard**: use both hands at once. Shift / Ctrl / Alt light up and apply to the next key. The language
   key switches input language.
 - **Menu** (side rail): Panels (add a window or screen, recenter, reset layout, Overlay / Keyboard switches, and

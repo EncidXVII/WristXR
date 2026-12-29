@@ -789,6 +789,9 @@ mod tests {
         wrist.set(&WristInfo { expanded: true, ..info.clone() });
         let px = wrist.render().expect("wrist render").to_vec();
         save("wrist-expanded-quiet", wxr_ui::WRIST_SIZE, &px, 840);
+        wrist.set(&WristInfo { expanded: true, media: Some(song.clone()), fpsvr: Some(true), ..info.clone() });
+        let px = wrist.render().expect("wrist render").to_vec();
+        save("wrist-fpsvr", wxr_ui::WRIST_SIZE, &px, 840);
         let windows = ["Steam", "notes.txt - Notepad", "Vesktop"]
             .iter()
             .enumerate()

@@ -1,6 +1,6 @@
 ---
 source: crates/app/src/gates_menu.rs
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
 Watch | Point at it to open it
 tab Panels (0)
@@ -15,4 +15,5 @@ Action "Layout" "" "Standard ›"
 Toggle "Batteries" "" "" [on]
 Toggle "Music" "" "" [on]
 Toggle "FPS and load" "" ""
-Toggle "Only when looked at" "" "" [on]
+Toggle "Show on glance" "" "" [on]
+Toggle "Open both ways" "" ""

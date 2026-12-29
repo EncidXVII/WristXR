@@ -275,6 +275,10 @@ slint::slint! {
         in property <string> add-screen-label;
         in property <bool> keyboard-on;
         in property <bool> screens-on;
+        // fpsVR runs: its switch takes half of the keyboard's line.
+        in property <string> fpsvr-label;
+        in property <bool> has-fpsvr;
+        in property <bool> fpsvr-on;
         // The Add list replaces the player and the switches.
         in property <bool> adding;
         in property <[AddRowView]> add-rows;
@@ -301,6 +305,8 @@ slint::slint! {
         animate date-t { duration: root.motion ? 150ms : 0ms; easing: ease-out; }
         property <length> card-h: root.card-height * 1px;
         animate card-h { duration: root.motion ? 280ms : 0ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        // The card's height on its way (see `Lift`).
+        out property <length> drawn-h: root.card-h;
         // Compact bar: where its content starts, after the time and the battery numbers.
         property <length> bar-x: (168 + root.rings.length * 58 + (root.rings.length > 0 ? 18 : 0)) * 1px;
         // The glance strip leaves three times faster than the card arrives, so the two never read as one.
@@ -690,7 +696,10 @@ slint::slint! {
                 opacity: root.open;
                 // One switch for everything (screens, windows, keyboard), then the keyboard alone.
                 Row { x: 0px; y: 0px; width: parent.width; label: root.screens-label; switch: true; on: root.screens-on; motion: root.motion; clicked => { root.action(2); } }
-                Row { x: 0px; y: 62px; width: parent.width; label: root.keyboard-label; switch: true; on: root.keyboard-on; motion: root.motion; divider: true; clicked => { root.action(1); } }
+                Row { x: 0px; y: 62px; width: root.has-fpsvr ? 268px : parent.width; label: root.keyboard-label; switch: true; on: root.keyboard-on; motion: root.motion; clicked => { root.action(1); } }
+                if root.has-fpsvr : Row { x: 268px; y: 62px; width: 268px; label: root.fpsvr-label; switch: true; on: root.fpsvr-on; motion: root.motion; clicked => { root.action(13); } }
+                if root.has-fpsvr : Rectangle { x: 268px; y: 76px; width: 1px; height: 34px; background: #2A2A2E; }
+                Rectangle { x: 18px; y: 62px; width: parent.width - 36px; height: 1px; background: #2A2A2E; }
                 // Add: a window (opens the list here) or the next screen, without opening the menu.
                 Rectangle {
                     x: 0px; y: 124px; width: parent.width; height: 62px;
@@ -776,6 +785,8 @@ pub enum WristInput {
     Keyboard,
     /// Show overlay switch: hide or show screens, windows and keyboard together.
     HideAll,
+    /// Show or hide fpsVR's overlay (only while fpsVR runs).
+    FpsVr,
     Inbox,
     Previous,
     PlayPause,
@@ -927,6 +938,10 @@ pub struct WristInfo {
     pub hidden: bool,
     /// The keyboard is out.
     pub keyboard: bool,
+    /// It opens up and down, not only down (see `Wrist::lift`).
+    pub centered: bool,
+    /// fpsVR's overlay is showing; `None` while fpsVR is not running.
+    pub fpsvr: Option<bool>,
     /// fps / load / overlay cost line; `None` when switched off.
     pub load: Option<WristLoad>,
     /// New message: app, title, body.
@@ -1006,8 +1021,39 @@ struct Shown {
     list_y: f32,
     adding: bool,
     screen: bool,
+    fpsvr: bool,
     /// What each Add list row does.
     targets: Vec<WristInput>,
+}
+
+/// How far the open watch is raised, worked out from the height its card is drawn at: with a clock of its own the two
+/// would drift apart and the watch would wobble. Pairs of (card height, lift), in the watch's pixels.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lift {
+    from: (f32, f32),
+    to: (f32, f32),
+    /// In the last frame.
+    now: (f32, f32),
+}
+
+impl Lift {
+    /// From here on toward `lift`, there when the card is `card` tall. Once there it stays, whatever
+    /// the card does.
+    fn head_for(&mut self, card: f32, lift: f32) {
+        if self.to.1 != lift || (self.from != self.to && self.to.0 != card) {
+            self.from = self.now;
+            self.to = (card, lift);
+        }
+    }
+
+    fn step(&mut self, drawn: f32) {
+        let way = self.to.0 - self.from.0;
+        let share = if way == 0.0 { 1.0 } else { ((drawn - self.from.0) / way).clamp(0.0, 1.0) };
+        self.now = (drawn, self.from.1 + (self.to.1 - self.from.1) * share);
+        if share == 1.0 {
+            self.from = self.to;
+        }
+    }
 }
 
 pub struct Wrist {
@@ -1018,6 +1064,9 @@ pub struct Wrist {
     targets: Rc<RefCell<Vec<WristInput>>>,
     /// Bottom of the card (pixels), where the laser stops counting as "on the watch".
     card: f32,
+    /// The card when it was last closed.
+    closed: f32,
+    lift: Lift,
     shown: Shown,
     /// The cover last handed to the view (a new picture only when the song's cover changes).
     cover: Option<std::sync::Arc<[u8]>>,
@@ -1098,7 +1147,7 @@ impl Wrist {
             use WristInput::*;
             let all = [
                 Menu, Keyboard, HideAll, Inbox, Previous, PlayPause, Next, Shuffle, Share, Mute, OpenAdd, AddScreen,
-                AddBack,
+                AddBack, FpsVr,
             ];
             q.borrow_mut().extend(all.get(i.max(0) as usize).copied());
         });
@@ -1116,6 +1165,7 @@ impl Wrist {
         let t = |id: &str| strings.get(id, &[]).into();
         view.set_keyboard_label(t("wrist-keyboard"));
         view.set_screens_label(t("wrist-screens"));
+        view.set_fpsvr_label(t("menu-fpsvr"));
         view.set_inbox_label(t("wrist-inbox"));
         view.set_menu_label(t("wrist-menu"));
         view.set_open_value(t("wrist-open"));
@@ -1129,7 +1179,18 @@ impl Wrist {
         view.set_ms_label(t("wrist-ms"));
         view.set_ring_track(RING_TRACK.into());
         view.set_motion(motion());
-        Ok(Self { view, canvas, strings, inputs, targets, card: HEADER_H, shown: Shown::default(), cover: None })
+        Ok(Self {
+            view,
+            canvas,
+            strings,
+            inputs,
+            targets,
+            card: HEADER_H,
+            closed: HEADER_H,
+            lift: Lift::default(),
+            shown: Shown::default(),
+            cover: None,
+        })
     }
 
     /// Whether changes from now on move or are there at once.
@@ -1319,6 +1380,8 @@ impl Wrist {
         v.set_volume_text(if w.volume.is_some() { percent(Some(volume)).into() } else { Default::default() });
         v.set_keyboard_on(w.keyboard);
         v.set_screens_on(!w.hidden);
+        v.set_has_fpsvr(w.fpsvr.is_some());
+        v.set_fpsvr_on(w.fpsvr == Some(true));
         let inbox = if w.unread > 0 {
             s.get("wrist-inbox-new", &[("n", w.unread.to_string())])
         } else {
@@ -1408,6 +1471,16 @@ impl Wrist {
             HEADER_H
         };
         v.set_card_height(self.card as i32);
+        // Set once as it opens: a song or the Add list then changes only the bottom edge, and nothing moves under the
+        // laser.
+        if !w.expanded {
+            self.closed = self.card;
+            self.lift.head_for(self.card.trunc(), 0.0);
+        } else if !self.shown.expanded && w.centered {
+            self.lift.head_for(self.card.trunc(), (self.card - self.closed) / 2.0);
+        } else {
+            self.lift.head_for(self.card.trunc(), self.lift.to.1);
+        }
         *self.targets.borrow_mut() = targets.clone();
         self.shown = Shown {
             layout,
@@ -1419,6 +1492,7 @@ impl Wrist {
             list_y,
             adding,
             screen: w.add.screen.is_some(),
+            fpsvr: w.fpsvr.is_some(),
             targets,
         };
     }
@@ -1429,6 +1503,12 @@ impl Wrist {
         let y = uv[1] * WRIST_SIZE.1 as f32;
         let top = if self.shown.layout == WatchLayout::Compact { COMPACT_H } else { HEADER_H };
         y < if expanded { self.card } else { top }
+    }
+
+    /// How far above its place the watch belongs now, in its own pixels: half of what it has grown while it opens up
+    /// and down, else 0. Goes with the last `render`.
+    pub fn lift(&self) -> f32 {
+        self.lift.now.1
     }
 
     /// Height of the card as last drawn (it grows down from the top edge).
@@ -1466,7 +1546,8 @@ impl Wrist {
             AddWindow(_) | AddMore => pick(input),
             _ if g.adding => None,
             HideAll => row(0.0),
-            Keyboard => row(1.0),
+            Keyboard => row(1.0).map(|(x, y)| (if g.fpsvr { 12.0 + 134.0 } else { x }, y)),
+            FpsVr => row(1.0).filter(|_| g.fpsvr).map(|(_, y)| (12.0 + 402.0, y)),
             OpenAdd => Some((if g.screen { 12.0 + 188.0 + 75.0 } else { 12.0 + 368.0 + 75.0 }, add_y)),
             AddScreen => g.screen.then_some((12.0 + 348.0 + 85.0, add_y)),
             Inbox => row(3.0),
@@ -1501,12 +1582,14 @@ impl Wrist {
 
     /// BGRA pixels (`WRIST_SIZE`) when the view changed since the last call.
     pub fn render(&mut self) -> Option<&[u8]> {
-        self.canvas.render()
+        let drew = self.canvas.render().is_some();
+        self.lift.step(self.view.get_drawn_h());
+        drew.then_some(&self.canvas.bgra)
     }
 
     /// Like `render`; with `always` the last pixels again when nothing changed.
     pub(crate) fn frame(&mut self, always: bool) -> Option<&[u8]> {
-        let drew = self.canvas.render().is_some();
+        let drew = self.render().is_some();
         (drew || always).then_some(&self.canvas.bgra)
     }
 }
@@ -1628,6 +1711,95 @@ mod tests {
         assert!(near(&got[open.len()], 0.5) && matches!(got[open.len()], Seek(_)), "seek: {got:?}");
         assert!(near(&got[open.len() + 1], 0.25) && matches!(got[open.len() + 1], Volume(_)), "volume: {got:?}");
         assert!(wrist.opens_at(uv((280.0, 700.0)), true), "the open card holds the watch open");
+    }
+
+    #[test]
+    fn a_centered_watch_grows_the_same_both_ways() {
+        for layout in WatchLayout::ALL {
+            let mut wrist = Wrist::new().expect("wrist");
+            let closed = WristInfo { layout, media: Some(song()), centered: true, ..WristInfo::default() };
+            wrist.set(&closed);
+            wrist.render();
+            let shut = wrist.height() as f32;
+            assert_eq!(wrist.lift(), 0.0);
+            let open = WristInfo { expanded: true, ..closed.clone() };
+            wrist.set(&open);
+            wrist.render();
+            let lift = wrist.lift();
+            assert!(lift > 0.0 && (wrist.height() as f32 / 2.0 - lift - shut / 2.0).abs() <= 1.0, "{layout:?}");
+            // The laser that opened it, on the time, is still on the card.
+            assert!(wrist.opens_at([0.2, (60.0 + lift) / WRIST_SIZE.1 as f32], true));
+            // The song stops while it is open: the top stays.
+            wrist.set(&WristInfo { media: None, ..open });
+            wrist.render();
+            assert_eq!(wrist.lift(), lift);
+            wrist.set(&closed);
+            wrist.render();
+            assert_eq!(wrist.lift(), 0.0);
+            wrist.set(&WristInfo { expanded: true, centered: false, ..closed });
+            wrist.render();
+            assert_eq!(wrist.lift(), 0.0, "off: it opens downward");
+        }
+    }
+
+    #[test]
+    fn the_middle_of_a_centered_watch_stays_put_on_the_way() {
+        set_motion(true);
+        let mut wrist = Wrist::new().expect("wrist");
+        set_motion(false);
+        // Where the card ends in the picture as drawn.
+        let end =
+            |px: &[u8]| (0..840).rev().find(|y| px[(y * WRIST_SIZE.0 as usize + 280) * 4 + 3] > 0).map_or(0, |y| y + 1);
+        let closed = WristInfo { centered: true, ..WristInfo::default() };
+        wrist.set(&closed);
+        let shut = end(wrist.render().expect("closed")) as f32;
+        for expanded in [true, false] {
+            wrist.set(&WristInfo { expanded, ..closed.clone() });
+            let (start, mut between) = (Instant::now(), 0);
+            while start.elapsed() < Duration::from_millis(400) {
+                if let Some(h) = wrist.render().map(end) {
+                    let lift = wrist.lift();
+                    between += usize::from(lift > 5.0 && lift < 200.0);
+                    assert!((h as f32 / 2.0 - lift - shut / 2.0).abs() <= 1.5, "{h} px tall, raised {lift}");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(between > 0, "it moves, it does not jump");
+        }
+        // Turned round halfway, as when the laser only brushes the time.
+        for expanded in [true, false, true, false] {
+            wrist.set(&WristInfo { expanded, ..closed.clone() });
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(60) {
+                if let Some(h) = wrist.render().map(end) {
+                    let lift = wrist.lift();
+                    assert!((h as f32 / 2.0 - lift - shut / 2.0).abs() <= 1.5, "{h} px tall, raised {lift}, reversed");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    #[test]
+    fn fpsvr_shares_the_keyboards_line_only_while_it_runs() {
+        use WristInput::*;
+        let mut wrist = Wrist::new().expect("wrist");
+        let open = WristInfo { media: Some(song()), expanded: true, ..WristInfo::default() };
+        wrist.set(&open);
+        wrist.render();
+        let height = wrist.height();
+        assert_eq!(wrist.center(FpsVr), None);
+        for on in [true, false] {
+            wrist.set(&WristInfo { fpsvr: Some(on), ..open.clone() });
+            assert!(wrist.render().is_some());
+            assert_eq!(wrist.height(), height, "the watch stays as tall as it was");
+            for input in [Keyboard, FpsVr, HideAll, Inbox] {
+                press(&mut wrist, input);
+                assert_eq!(wrist.take_inputs(), [input]);
+            }
+        }
+        wrist.set(&WristInfo { fpsvr: Some(true), expanded: false, ..open });
+        assert_eq!(wrist.center(FpsVr), None, "only on the open watch");
     }
 
     #[test]

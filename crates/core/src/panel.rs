@@ -106,6 +106,10 @@ pub struct Panel {
     /// Runtime fade (0 shown .. 1 hidden): hide-all and the wrist's look-to-show. Never persisted.
     #[serde(skip)]
     pub dim: f32,
+    /// Runtime: metres it is drawn (and pointed at) above its place, along its own up. The open watch, when it opens
+    /// up and down. Never persisted.
+    #[serde(skip)]
+    pub lift: f32,
 }
 
 /// Desktop rectangle in physical pixels (virtual-desktop coordinates).
@@ -139,6 +143,7 @@ impl Panel {
             visible: true,
             free_turn: false,
             dim: 0.0,
+            lift: 0.0,
         }
     }
 
@@ -237,14 +242,16 @@ impl Panel {
     }
 
     pub fn world_pose(&self, anchors: &Anchors) -> Pose {
-        match self.anchor {
+        let place = match self.anchor {
             Anchor::World => self.pose,
             Anchor::Hand(h) => anchors[h.index()] * self.pose,
             Anchor::Head => anchors[HEAD] * self.pose,
-        }
+        };
+        if self.lift == 0.0 { place } else { raised(place, self.lift) }
     }
 
     pub fn set_world_pose(&mut self, world: Pose, anchors: &Anchors) {
+        let world = if self.lift == 0.0 { world } else { raised(world, -self.lift) };
         self.pose = match self.anchor {
             Anchor::World => world,
             Anchor::Hand(h) => anchors[h.index()].inverse() * world,
@@ -317,6 +324,11 @@ impl Panel {
 pub struct Glance {
     shown: bool,
     held_s: f32,
+}
+
+/// `pose` moved `by` metres along its own up.
+fn raised(pose: Pose, by: f32) -> Pose {
+    Pose::new(pose.pos + pose.rot.rotate(Vec3::Y) * by, pose.rot)
 }
 
 /// Shows when the wrist is turned to within about 50 degrees of the eyes, the face within about 66 degrees of them

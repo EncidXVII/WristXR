@@ -929,6 +929,29 @@ mod tests {
     }
 
     #[test]
+    fn a_raised_watch_is_pointed_at_where_it_shows_and_keeps_its_place_when_moved() {
+        let mut e = Engine::new(vec![Panel::on_wrist(1, Hand::Left, 1.5)]);
+        let anchors = [
+            Pose::new(Vec3::new(-0.2, 1.2, -0.3), Quat::from_axis_angle(Vec3::X, 0.4)),
+            Pose::IDENTITY,
+            Pose::IDENTITY,
+        ];
+        let place = e.panels[0].world_pose(&anchors);
+        e.panels[0].lift = 0.08;
+        let shown = e.panels[0].world_pose(&anchors);
+        assert!((shown.pos - place.pos - place.rot.rotate(Vec3::Y) * 0.08).length() < 1e-5);
+        let ray = Pose::aim(shown.pos + shown.rot.rotate(Vec3::Z) * 0.3, shown.pos);
+        let (_, uv) = e.panels[0].hit(shown, ray).expect("on it");
+        assert!((uv[0] - 0.5).abs() < 1e-3 && (uv[1] - 0.5).abs() < 1e-3, "{uv:?}");
+        // Put somewhere while raised: back down, it is that much lower.
+        let to = Pose::new(shown.pos + Vec3::new(0.05, 0.0, 0.0), shown.rot);
+        e.panels[0].set_world_pose(to, &anchors);
+        assert!((e.panels[0].world_pose(&anchors).pos - to.pos).length() < 1e-5);
+        e.panels[0].lift = 0.0;
+        assert!((e.panels[0].world_pose(&anchors).pos - place.pos - Vec3::new(0.05, 0.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
     fn the_other_hand_moves_the_watch_along_its_wrist() {
         let left = hand_at(Vec3::new(-0.2, 1.2, -0.3), Vec3::new(0.6, 1.2, -0.3));
         let mut e = Engine::new(vec![Panel::on_wrist(1, Hand::Left, 0.5)]);

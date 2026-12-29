@@ -170,6 +170,7 @@ pub enum Act {
     WristMedia,
     WristLoad,
     WristFade,
+    WristCentered,
     OpenLayouts,
     Layout(WatchLayout),
     OpenItems,
@@ -442,6 +443,13 @@ impl Session {
         if self.hidden {
             self.toggle_hidden(panels, head);
         }
+    }
+
+    /// The fpsVR switch, in the menu and on the watch. Nothing when fpsVR has just quit.
+    pub fn toggle_fpsvr(&mut self) -> Option<Effect> {
+        let on = !self.fpsvr?;
+        self.fpsvr = Some(on);
+        Some(Effect::FpsVr(on))
     }
 
     /// Double-tap left menu / Hide all (as in XSOverlay): fade screens, windows and keyboard out, or bring them all
@@ -1156,7 +1164,10 @@ impl Session {
                     l.rows(Col::Left, rows, ROW_H);
                 }
                 l.label(Col::Right, t("menu-watch-behaves"));
-                let rows = vec![add(&mut acts, Act::WristFade, toggle(t("menu-wrist-fade"), self.state.wrist_fade))];
+                let rows = vec![
+                    add(&mut acts, Act::WristFade, toggle(t("menu-wrist-fade"), self.state.wrist_fade)),
+                    add(&mut acts, Act::WristCentered, toggle(t("menu-wrist-centered"), self.state.wrist_centered)),
+                ];
                 l.rows(Col::Right, rows, ROW_H);
                 l.finish()
             }
@@ -1582,6 +1593,7 @@ impl Session {
             Act::WristMedia => self.state.wrist_media = !self.state.wrist_media,
             Act::WristLoad => self.state.wrist_load = !self.state.wrist_load,
             Act::WristFade => self.state.wrist_fade = !self.state.wrist_fade,
+            Act::WristCentered => self.state.wrist_centered = !self.state.wrist_centered,
             Act::OpenLayouts => self.page = Page::WatchLayouts,
             Act::Layout(layout) => {
                 if layout == WatchLayout::Custom {
@@ -1592,11 +1604,7 @@ impl Session {
             }
             Act::OpenItems => self.page = Page::WatchItems,
             Act::Item(item) => self.state.wrist_items = Some(self.state.items().toggled(item)),
-            Act::FpsVr => {
-                let on = !self.fpsvr.unwrap_or(true);
-                self.fpsvr = self.fpsvr.map(|_| on);
-                fx.push(Effect::FpsVr(on));
-            }
+            Act::FpsVr => fx.extend(self.toggle_fpsvr()),
             Act::OpenTheme => self.page = Page::Theme,
             Act::OpenControls => self.page = Page::Controls,
             Act::HoldRightClick => self.state.hold_right_click = !self.state.hold_right_click,
