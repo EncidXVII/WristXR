@@ -31,6 +31,8 @@ mod tray;
 #[cfg(any(windows, target_os = "linux"))]
 mod uninstall;
 mod update;
+#[cfg(any(windows, target_os = "linux"))]
+mod updater;
 
 use std::process::ExitCode;
 
@@ -57,6 +59,11 @@ fn main() -> ExitCode {
     // Physical pixels everywhere (capture, input, monitor rects) — must precede any window or monitor call.
     #[cfg(windows)]
     wxr_capture_win::init_process();
+    // An update is asked its version before it replaces anything (see updater).
+    if std::env::args().any(|a| a == "--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if std::env::args().any(|a| a == "--selftest") {
         #[cfg(windows)]
         wxr_sys::attach_parent_console();
@@ -66,12 +73,25 @@ fn main() -> ExitCode {
     if std::env::args().any(|a| a == "--uninstall") {
         return uninstall::run();
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    if std::env::args().any(|a| a == updater::WATCH) {
+        return updater::watch_update();
+    }
     // A second copy would fight the first over the controllers and the notification port.
     #[cfg(any(windows, target_os = "linux"))]
-    let Some(_instance) = wxr_sys::single_instance() else {
+    let Some(instance) = updater::claim_instance() else {
+        if updater::on_trial() {
+            return ExitCode::from(updater::BUSY);
+        }
         fatal("WristXR is already running. Use its tray icon to open the menu or quit.");
         return ExitCode::FAILURE;
     };
+    // An update that has not proven itself yet (the PC went down during its first run) starts under watch again.
+    #[cfg(any(windows, target_os = "linux"))]
+    if updater::resume_trial() {
+        drop(instance);
+        return ExitCode::SUCCESS;
+    }
     // Warnings (a capture that failed, a save that did not land) go to wristxr.log beside the settings, written anew
     // each start. Without the folder they go to stderr.
     let log = wxr_core::state::State::default_path().and_then(|p| {
@@ -105,8 +125,11 @@ fn main() -> ExitCode {
 /// installed), and stderr.
 fn fatal(message: &str) {
     eprintln!("{message}");
+    // An update on trial just ends: the version before it comes back, and a dialog would hold that up.
     #[cfg(any(windows, target_os = "linux"))]
-    wxr_sys::error_dialog("WristXR", message);
+    if !updater::on_trial() {
+        wxr_sys::error_dialog("WristXR", message);
+    }
 }
 
 fn selftest() -> ExitCode {

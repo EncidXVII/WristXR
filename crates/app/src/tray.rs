@@ -81,9 +81,14 @@ impl Tray {
         }
     }
 
-    /// Adds the one-click "Download update" entry at the top (no silent install).
-    pub fn offer_update(&mut self, s: &Strings, version: &str) {
-        let item = MenuItem::new(s.get("tray-update", &[("version", version.to_owned())]), true, None);
+    /// The update entry at the top (nothing installs before it is clicked); greyed while an update is on its way.
+    pub fn set_update(&mut self, label: String, enabled: bool) {
+        if let Some(item) = &self.update {
+            item.set_text(label);
+            item.set_enabled(enabled);
+            return;
+        }
+        let item = MenuItem::new(label, enabled, None);
         if self.menu.prepend(&item).is_ok() {
             self.update = Some(item);
         }

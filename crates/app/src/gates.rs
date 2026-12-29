@@ -622,6 +622,7 @@ fn update_check() -> GateResult {
     let json = r#"{"tag_name":"v9.0.0","html_url":"https://github.com/o/r/releases/tag/v9.0.0","assets":[]}"#;
     let r = parse(json, "0.1.0").ok_or("newer release not offered")?;
     ensure!(r.version == "9.0.0" && r.url.starts_with("https://github.com/"), "release {r:?}");
+    ensure!(r.package.is_none(), "a release without a signature is only linked to");
     ensure!(parse(json, "9.0.0").is_none() && parse("not json", "0.1.0").is_none(), "no offer when current or bad");
     Ok(())
 }

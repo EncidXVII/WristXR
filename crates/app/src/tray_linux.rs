@@ -30,7 +30,8 @@ struct Item {
     tx: Sender<TrayCommand>,
     labels: Labels,
     autostart: bool,
-    update: Option<String>,
+    /// Its label, and whether it can be clicked.
+    update: Option<(String, bool)>,
     icons: Vec<Icon>,
 }
 
@@ -84,9 +85,15 @@ impl ksni::Tray for Item {
             })
         };
         let mut items: Vec<MenuItem<Self>> = Vec::new();
-        if let Some(label) = &self.update {
+        if let Some((label, enabled)) = &self.update {
             items.push(
-                StandardItem { label: label.clone(), activate: send(TrayCommand::Update), ..Default::default() }.into(),
+                StandardItem {
+                    label: label.clone(),
+                    enabled: *enabled,
+                    activate: send(TrayCommand::Update),
+                    ..Default::default()
+                }
+                .into(),
             );
         }
         items.push(
@@ -149,10 +156,9 @@ impl Tray {
     /// Linux panels draw the tile icon on any background; nothing to follow.
     pub fn follow_taskbar(&mut self) {}
 
-    /// Adds the one-click "Download update" entry at the top (no silent install).
-    pub fn offer_update(&mut self, s: &Strings, version: &str) {
-        let label = s.get("tray-update", &[("version", version.to_owned())]);
-        self.handle.update(|t| t.update = Some(label));
+    /// The update entry at the top (nothing installs before it is clicked); greyed while an update is on its way.
+    pub fn set_update(&mut self, label: String, enabled: bool) {
+        self.handle.update(|t| t.update = Some((label, enabled)));
     }
 
     /// Keeps the "Start with SteamVR" tick in step with the in-VR setting.

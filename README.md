@@ -103,6 +103,10 @@ way until you need it: double-tap one button to hide it all. No account, no tele
 
 It starts with SteamVR from then on; untick **Start with SteamVR** in the tray icon to stop that.
 
+**Updates:** when a new version is out, the tray menu says so. **Update to ...** downloads it, checks its signature,
+swaps it in and restarts WristXR; if the new version does not start, the one before it comes back with your settings.
+Nothing installs without that click. Copies from the AUR, Nix or Steam update there instead.
+
 **Uninstall:** quit WristXR (tray icon > Quit), run `Uninstall WristXR.cmd` in its folder (or
 `WristXR.exe --uninstall`) and confirm. That takes it off SteamVR's list and deletes its settings and layout;
 then delete the folder.
@@ -254,7 +258,7 @@ WristXR writes its warnings to `wristxr.log` beside its settings (`%APPDATA%\Wri
 
 ## Privacy
 
-No telemetry. Network use: a GitHub release check (no identifiers), VRChat OSC on localhost, the notification
+No telemetry. Network use: a GitHub release check and the update you click (no identifiers), VRChat OSC on localhost, the notification
 API on localhost. Nothing else. Notifications (from all apps by default) are read on your PC only to show them
 on the watch; they are never stored on disk or sent anywhere. Switch it off in Menu > Inbox (Off).
 

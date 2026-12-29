@@ -8,6 +8,7 @@ use crate::bindings::APP_KEY;
 use crate::plat::{self, Capture, Detail, Frame, Gpu, GpuTimer, Injector, Monitor, Sharpen, Tex, Vr, keeps, width_for};
 use crate::session::{Effect, MonitorInfo, Page, PointerInput, Session, TAB_INBOX, WINDOW_NEARER};
 use crate::tray::{Tray, TrayCommand};
+use crate::updater::{self, Install};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use wxr_core::backend::VrBackend;
@@ -407,7 +408,13 @@ pub fn run() -> Result<(), String> {
 
     let updates =
         if session.state.update_check { crate::update::check_in_background() } else { std::sync::mpsc::channel().1 };
-    let mut release = None;
+    let mut release: Option<crate::update::Release> = None;
+    let install = Install::here();
+    let mut one_click = false;
+    let mut updating: Option<std::sync::mpsc::Receiver<Result<(), String>>> = None;
+    let mut updated = false;
+    // How the last update went, told once the overlay has run a little.
+    let mut update_news = install.as_ref().filter(|_| updater::on_trial() || updater::rolled_back());
     // SteamVR normally says goodbye with a quit event; if its server dies instead, we notice here and leave too.
     // Only when WristXR runs in SteamVR: on Monado or WiVRn a SteamVR open beside it is not ours to follow.
     let on_steamvr = plat::on_steamvr(&vr);
@@ -419,10 +426,42 @@ pub fn run() -> Result<(), String> {
     'frames: while vr.poll(start.elapsed().as_millis() as u64, &mut input) {
         wxr_sys::pump_messages();
         if let Ok(r) = updates.try_recv() {
+            one_click = install.as_ref().is_some_and(|i| i.offers(&r));
             if let Some(t) = tray.as_mut() {
-                t.offer_update(&strings, &r.version);
+                let key = if one_click { "tray-update-install" } else { "tray-update" };
+                t.set_update(strings.get(key, &[("version", r.version.clone())]), true);
             }
             release = Some(r);
+        }
+        let mut news = None;
+        match updating.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
+            None | Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
+            Some(Ok(Ok(()))) => {
+                updated = true;
+                break 'frames;
+            }
+            Some(failed) => {
+                tracing::warn!(?failed, "update not installed");
+                updating = None;
+                // From here the entry opens the release page.
+                one_click = false;
+                if let Some(r) = &release {
+                    if let Some(t) = tray.as_mut() {
+                        t.set_update(strings.get("tray-update", &[("version", r.version.clone())]), true);
+                    }
+                    news = Some(("update-failed-title", "update-failed-body", r.version.clone()));
+                }
+            }
+        }
+        if start.elapsed() >= updater::PROVEN_AFTER
+            && let Some(i) = update_news.take()
+        {
+            if updater::on_trial() {
+                i.confirm();
+                news = Some(("update-done-title", "update-done-body", env!("CARGO_PKG_VERSION").to_owned()));
+            } else if let Some(version) = i.failed() {
+                news = Some(("update-undone-title", "update-undone-body", version));
+            }
         }
         if let Some(t) = tray.as_mut() {
             t.follow_taskbar();
@@ -441,11 +480,17 @@ pub fn run() -> Result<(), String> {
                         tracing::warn!(%e, "auto-launch change failed");
                     }
                 }
-                TrayCommand::Update => {
-                    if let Some(r) = &release {
-                        crate::update::open(&r.url);
+                TrayCommand::Update => match (&release, &install) {
+                    _ if updating.is_some() => {}
+                    (Some(r), Some(i)) if one_click => {
+                        if let Some(t) = tray.as_mut() {
+                            t.set_update(strings.get("tray-updating", &[("version", r.version.clone())]), false);
+                        }
+                        updating = Some(i.install_in_background(r));
                     }
-                }
+                    (Some(r), _) => crate::update::open(&r.url),
+                    (None, _) => {}
+                },
                 TrayCommand::Quit => break 'frames,
             }
         }
@@ -915,6 +960,13 @@ pub fn run() -> Result<(), String> {
             }
             now_playing = playing;
         }
+        if let Some((title, body, version)) = news {
+            let (head, body) = (strings.get(title, &[("version", version)]), strings.get(body, &[]));
+            banner.set("WristXR", &head, &body, &strings.get("wrist-now", &[]));
+            let t = Toast { title: head, content: body, source_app: "WristXR".into(), timeout_s: APP_TOAST_S };
+            toast = Some((t, Instant::now()));
+            refresh_wrist = true;
+        }
         if let Some(t) = notifications.as_mut().and_then(Listener::poll) {
             session.notified(&t.source_app, &t.title, &t.content);
             menu_dirty = true;
@@ -1206,5 +1258,11 @@ pub fn run() -> Result<(), String> {
     }
     wxr_sys::exit_watchdog(EXIT_GRACE);
     session.persist(&engine.panels, worn_head);
-    session.state.save(&state_path).map_err(err)
+    let saved = session.state.save(&state_path).map_err(err);
+    // Started before SteamVR is let go: should that hang, the exit watchdog ends this process and the new version,
+    // which waits for it, still comes up.
+    if updated && let Some(Err(e)) = install.as_ref().map(|i| i.start_trial(&state_path)) {
+        tracing::warn!(%e, "the updated WristXR was not started");
+    }
+    saved
 }

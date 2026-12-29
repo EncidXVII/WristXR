@@ -13,6 +13,8 @@ serde_json.workspace = true
 rosc.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# Checks the signature on an update; no dependencies of its own.
+minisign-verify = "0.3.2"
 
 [target.'cfg(windows)'.dependencies]
 wxr-vr.workspace = true

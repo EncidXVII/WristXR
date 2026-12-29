@@ -1,2 +1,4 @@
 *.cmd text eol=crlf
 *.sh text eol=lf
+crates/app/fixtures/update/* text eol=lf
+packaging/update-key.pub text eol=lf
