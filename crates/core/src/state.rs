@@ -216,8 +216,8 @@ pub struct State {
     /// an older build (on the controller's top, or without its tilt) is dropped once.
     #[serde(rename = "watch_placed")]
     pub wrist_moved: bool,
-    /// Where the head was when the layout was last saved. The next start brings the layout, as arranged, to where
-    /// you then face: SteamVR may come back with the playspace moved (a playspace mover's offset is gone).
+    /// Where the head was when the main screen was last placed: its distance and height are measured from here when
+    /// the layout is brought in front of you (shown again, or the next start).
     pub layout_head: Option<Pose>,
 }
 

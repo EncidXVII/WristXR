@@ -28,6 +28,8 @@ use wxr_ui::{
 use wxr_vr::cursor_key;
 
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+/// How long the headset is worn before it sits still on the head: until then you are still putting it on.
+const SETTLE_DELAY: Duration = Duration::from_millis(1500);
 const CURSOR_LIFT_M: f32 = 0.003;
 const STANDING_HEAD: Pose = Pose::new(Vec3::new(0.0, 1.6, 0.0), Quat::IDENTITY);
 /// How often the list of screens is read again (Windows).
@@ -393,9 +395,11 @@ pub fn run() -> Result<(), String> {
     let mut battery_low = [false; 2];
     let mut stats_at = Instant::now() - STATS_PERIOD;
     let start = Instant::now();
-    // The head while the headset is worn (the layout is saved around it), and whether the saved layout has been
-    // brought to the wearer yet this run.
+    // The head while the headset is worn (screens are placed from it); `None` until it is worn this run.
     let mut worn_head: Option<Pose> = None;
+    // Since when it is worn without a break, and whether the layout came to the settled wearer yet.
+    let mut worn_since: Option<Instant> = None;
+    let mut settled = false;
     let mut beat_at = Instant::now();
     let mut banner = Banner::new()?;
     // How far the banner has come in (0..1) and how fast it is moving.
@@ -427,7 +431,10 @@ pub fn run() -> Result<(), String> {
         while let Some(cmd) = tray.as_ref().and_then(Tray::poll) {
             match cmd {
                 TrayCommand::OpenMenu => tray_open_menu = !session.menu_open(&engine.panels),
-                TrayCommand::HideAll => session.toggle_hidden(&mut engine.panels, head(&vr)),
+                TrayCommand::HideAll => {
+                    session.toggle_hidden(&mut engine.panels, head(&vr));
+                    dirty = Some(Instant::now());
+                }
                 TrayCommand::AutoLaunch(on) => {
                     session.auto_launch = on;
                     if let Err(e) = vr.set_auto_launch(APP_KEY, on) {
@@ -456,10 +463,17 @@ pub fn run() -> Result<(), String> {
         if vr.worn()
             && let Some(h) = vr.head_pose()
         {
-            if worn_head.is_none() {
+            // At once, and again when the headset sits: the first pose is often from halfway onto the head. A panel
+            // already in hand means the user is arranging things: leave them.
+            let sits = !settled && worn_since.get_or_insert_with(Instant::now).elapsed() >= SETTLE_DELAY;
+            if worn_head.is_none() || (sits && engine.grabbed().is_none()) {
                 session.arrive(&mut engine.panels, h);
+                dirty = Some(Instant::now());
             }
+            settled |= sits;
             worn_head = Some(h);
+        } else {
+            worn_since = None;
         }
         let watch = match engine.panels.iter().find(|p| p.source == Source::Wrist) {
             Some(w) if session.state.wrist_fade && !wrist_expanded && toast.is_none() => {
@@ -590,7 +604,10 @@ pub fn run() -> Result<(), String> {
                     redraw_keyboard = true;
                     dirty = Some(Instant::now());
                 }
-                WristInput::HideAll => session.toggle_hidden(&mut engine.panels, head_now),
+                WristInput::HideAll => {
+                    session.toggle_hidden(&mut engine.panels, head_now);
+                    dirty = Some(Instant::now());
+                }
                 WristInput::Inbox => {
                     session.open_menu_at(Page::Tab(TAB_INBOX), &mut engine.panels, head_now);
                     menu_dirty = true;
@@ -724,6 +741,7 @@ pub fn run() -> Result<(), String> {
                 Event::Haptic { .. } => {}
                 Event::HideToggle => {
                     session.toggle_hidden(&mut engine.panels, head_now);
+                    dirty = Some(Instant::now());
                     if session.state.haptics {
                         vr.haptic(Hand::Left);
                     }

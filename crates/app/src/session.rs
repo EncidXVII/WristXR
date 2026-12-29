@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use wxr_core::chat::ChatLine;
 use wxr_core::engine::{Event, MouseButton};
-use wxr_core::math::Pose;
+use wxr_core::math::{Pose, Quat, Vec3};
 use wxr_core::panel::{
     Anchor, Anchors, BANNER_ID, DEFAULT_DISTANCE_M, DEFAULT_WIDTH_M, Hand, MAX_WIDTH_M, MENU_ID, MIN_WIDTH_M, Panel,
     PixelRect, Source, TOOLBAR_ID, TOOLBAR_WIDTH_M, yaw_frame,
@@ -240,8 +240,6 @@ pub struct Session {
     armed: bool,
     /// Screens, windows and keyboard are faded out (double-tap left menu, or the Overlay switch).
     pub hidden: bool,
-    /// Where the user was facing when everything was hidden: showing again brings the layout to where they face now.
-    hidden_head: Option<Pose>,
     /// Windows the user can add, front to back (filled by the app on `Effect::ListWindows`).
     pub windows: Vec<(u64, String)>,
     /// Names of windows shown as panels (for their toolbar and "Open now").
@@ -301,6 +299,11 @@ fn carry(panels: &mut [Panel], then: Pose, now: Pose) {
     }
 }
 
+/// The panel "in front" is about: the first screen or window placed in the room.
+fn main_screen(panels: &[Panel]) -> Option<&Panel> {
+    panels.iter().find(|p| matches!(p.source, Source::Monitor(_) | Source::Window(_)) && p.anchor == Anchor::World)
+}
+
 fn find(panels: &mut [Panel], source: Source) -> Option<&mut Panel> {
     panels.iter_mut().find(|p| p.source == source)
 }
@@ -349,7 +352,6 @@ impl Session {
             notifications_ok: true,
             armed: false,
             hidden: false,
-            hidden_head: None,
             windows: Vec::new(),
             window_names: HashMap::new(),
             language: String::new(),
@@ -426,19 +428,17 @@ impl Session {
     }
 
     /// Double-tap left menu / Hide all (as in XSOverlay): fade screens, windows and keyboard out, or bring them all
-    /// back, the keyboard included. The menu and watch stay. Showing again turns and moves the whole layout, as it
-    /// was arranged, to where the user now faces: after a playspace mover or a walk around the room everything is
-    /// back in front with one double-tap.
+    /// back, the keyboard included. The menu and watch stay. Showing again brings the layout in front of where the user
+    /// now faces (see `bring_in_front`).
     pub fn toggle_hidden(&mut self, panels: &mut [Panel], head: Pose) {
         self.hidden = !self.hidden;
         if self.hidden {
             self.toolbar = None;
-            self.hidden_head = Some(head);
+            // A screen moved just now may not be saved yet: note where it was put from.
+            self.persist(panels, Some(head));
             return;
         }
-        if let Some(then) = self.hidden_head.take() {
-            carry(panels, then, head);
-        }
+        self.bring_in_front(panels, head);
         if let Some(k) = find(panels, Source::Keyboard)
             && !k.visible
         {
@@ -520,23 +520,41 @@ impl Session {
         }
     }
 
-    /// Panels persisted in the layout (everything but the menu and toolbar), with where the head is now (`None`
-    /// while it is not tracked: the last known spot stays).
+    /// Panels persisted in the layout (everything but the menu and toolbar). When the main screen was moved since the
+    /// last time, `head` (`None` while it is not tracked) is where it was placed from. Otherwise that spot stays:
+    /// where the user wandered off to, or took the headset off, says nothing about the layout.
     pub fn persist(&mut self, panels: &[Panel], head: Option<Pose>) {
+        let moved = main_screen(panels).map(|p| p.pose) != main_screen(&self.state.panels).map(|p| p.pose);
         self.state.panels = panels.iter().filter(|p| p.id < TOOLBAR_ID).copied().collect();
-        if head.is_some() {
+        if head.is_some() && (moved || self.state.layout_head.is_none()) {
             self.state.layout_head = head;
         }
     }
 
-    /// The first moment someone wears the headset after start: the saved layout comes to where they face, as it
-    /// was arranged around them when it was saved. After a playspace mover (whose offset SteamVR drops on a
-    /// restart) or a walk, the screens are in front again instead of somewhere across the room.
-    pub fn arrive(&mut self, panels: &mut [Panel], head: Pose) {
-        if let Some(then) = self.state.layout_head {
-            carry(panels, then, head);
+    /// Brings the room-placed layout to the user: the main screen straight ahead, at the distance and height it was
+    /// placed at, everything else as arranged around it. Which way the user faced before does not matter, so it
+    /// works after turning away, a walk or a playspace mover, and doing it twice changes nothing.
+    fn bring_in_front(&mut self, panels: &mut [Panel], head: Pose) {
+        if let Some(main) = main_screen(panels).copied() {
+            match self.state.layout_head {
+                Some(placed) => {
+                    let to = main.pose.pos - placed.pos;
+                    let yaw = Quat::from_axis_angle(Vec3::Y, (-to.x).atan2(-to.z));
+                    carry(panels, Pose::new(placed.pos, yaw), head);
+                }
+                None => Self::recenter(panels, head),
+            }
+        } else if let Some(k) = find(panels, Source::Keyboard).filter(|k| k.anchor == Anchor::World) {
+            k.pose = Panel::keyboard_below(k.id, head).pose;
         }
-        self.state.layout_head = Some(head);
+        // The layout is now placed around this spot.
+        self.persist(panels, Some(head));
+    }
+
+    /// Someone put the headset on after start: the saved layout comes in front of them. SteamVR may have come back
+    /// with its space moved (a playspace mover's offset is gone), or they may face another way than last time.
+    pub fn arrive(&mut self, panels: &mut [Panel], head: Pose) {
+        self.bring_in_front(panels, head);
     }
 
     /// Routes laser events on the menu and toolbar to their views and decides which panel shows the toolbar.
@@ -1325,20 +1343,16 @@ impl Session {
     /// Wrist "Keyboard" button.
     pub fn wrist_keyboard(&mut self, panels: &mut [Panel], head: Pose) {
         if self.hidden {
-            self.hidden = false;
-            if panels.iter().any(|p| p.source == Source::Keyboard && p.visible) {
-                return;
-            }
+            // Shows the keyboard too.
+            self.show_all(panels, head);
+            return;
         }
         Self::toggle_keyboard(panels, head);
     }
 
     /// Moves every world panel so the main screen sits in front of the user again.
     fn recenter(panels: &mut [Panel], head: Pose) {
-        let main = panels
-            .iter()
-            .find(|p| matches!(p.source, Source::Monitor(_) | Source::Window(_)) && p.anchor == Anchor::World)
-            .or_else(|| panels.iter().find(|p| p.source == Source::Keyboard));
+        let main = main_screen(panels).or_else(|| panels.iter().find(|p| p.source == Source::Keyboard));
         let Some(main) = main.copied() else { return };
         let target = Panel::in_front_of(0, main.source, head, main.aspect).pose;
         let delta = target * main.pose.inverse();
@@ -1605,13 +1619,61 @@ mod tests {
         let screen = Pose::new(Vec3::new(0.3, 1.5, -1.2), Quat::default());
         panels.push(Panel::new(50, Source::Monitor(0), screen, 1.0, 0.56));
         s.toggle_hidden(&mut panels, Pose::IDENTITY);
-        // Turned a quarter left and moved (playspace mover): the screen comes back in front, as arranged.
+        // Turned a quarter left and moved (playspace mover): the screen comes back straight ahead, as far and as
+        // high as it was.
         let head = Pose::new(Vec3::new(2.0, 0.0, 1.0), Quat::from_axis_angle(Vec3::Y, std::f32::consts::FRAC_PI_2));
         s.toggle_hidden(&mut panels, head);
         let p = panels.iter().find(|p| p.id == 50).expect("screen").pose;
         let seen = head.inverse().transform_point(p.pos);
-        assert!((seen - screen.pos).length() < 1e-4, "screen at {seen:?} from the head");
+        assert!((seen - ahead(screen.pos)).length() < 1e-4, "screen at {seen:?} from the head");
         assert!(!s.hidden);
+    }
+
+    /// `p` (seen from the head) turned about the vertical to straight ahead.
+    fn ahead(p: wxr_core::math::Vec3) -> wxr_core::math::Vec3 {
+        wxr_core::math::Vec3::new(0.0, p.y, -p.x.hypot(p.z))
+    }
+
+    #[test]
+    fn hiding_and_showing_while_turned_away_brings_the_layout_in_front() {
+        use wxr_core::math::{Quat, Vec3};
+        let mut panels = Vec::new();
+        let mut s = Session::new(State { onboarded: true, ..State::default() }, &mut panels, Pose::IDENTITY);
+        let screen = Pose::new(Vec3::new(0.0, -0.1, -1.4), Quat::default());
+        let side = Pose::new(Vec3::new(1.2, -0.1, -1.0), Quat::default());
+        panels.push(Panel::new(50, Source::Monitor(0), screen, 1.0, 0.56));
+        panels.push(Panel::new(51, Source::Monitor(1), side, 1.0, 0.56));
+        s.persist(&panels, Some(Pose::IDENTITY));
+        // Walked off and turned around first; the head does not move between hide and show.
+        let head = Pose::new(Vec3::new(2.0, 0.1, 1.0), Quat::from_axis_angle(Vec3::Y, 2.5));
+        for _ in 0..3 {
+            s.toggle_hidden(&mut panels, head);
+            s.toggle_hidden(&mut panels, head);
+            for (id, was) in [(50, screen), (51, side)] {
+                let p = panels.iter().find(|p| p.id == id).expect("screen").pose;
+                let seen = head.inverse().transform_point(p.pos);
+                assert!((seen - was.pos).length() < 1e-4, "screen {id} at {seen:?} from the head");
+            }
+        }
+    }
+
+    #[test]
+    fn where_the_headset_came_off_does_not_move_the_next_start() {
+        use wxr_core::math::{Quat, Vec3};
+        let mut panels = Vec::new();
+        let mut s = Session::new(State { onboarded: true, ..State::default() }, &mut panels, Pose::IDENTITY);
+        let screen = Pose::new(Vec3::new(0.0, -0.1, -1.4), Quat::default());
+        panels.push(Panel::new(50, Source::Monitor(0), screen, 1.0, 0.56));
+        s.persist(&panels, Some(Pose::IDENTITY));
+        // Quit from across the room, facing away.
+        s.persist(&panels, Some(Pose::new(Vec3::new(3.0, -0.6, 2.0), Quat::from_axis_angle(Vec3::Y, 2.0))));
+        let mut again = s.state.panels.clone();
+        let mut s = Session::new(s.state, &mut again, Pose::IDENTITY);
+        let head = Pose::new(Vec3::new(-1.0, 0.0, 0.5), Quat::from_axis_angle(Vec3::Y, -1.0));
+        s.arrive(&mut again, head);
+        let p = again.iter().find(|p| p.id == 50).expect("screen").pose;
+        let seen = head.inverse().transform_point(p.pos);
+        assert!((seen - screen.pos).length() < 1e-4, "screen at {seen:?} from the head");
     }
 
     #[test]
@@ -1639,7 +1701,8 @@ mod tests {
         let head = Pose::new(Vec3::new(-1.5, 0.0, 2.0), Quat::from_axis_angle(Vec3::Y, 2.0));
         s.arrive(&mut again, head);
         let p = again.iter().find(|p| p.id == 50).expect("screen").pose;
-        assert!((head.inverse().transform_point(p.pos) - screen.pos).length() < 1e-4, "in front as arranged");
+        let seen = head.inverse().transform_point(p.pos);
+        assert!((seen - ahead(screen.pos)).length() < 1e-4, "screen at {seen:?} from the head");
         assert_eq!(s.state.layout_head, Some(head));
     }
 
