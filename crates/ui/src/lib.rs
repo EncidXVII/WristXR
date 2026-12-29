@@ -1132,11 +1132,9 @@ impl Wrist {
         Ok(Self { view, canvas, strings, inputs, targets, card: HEADER_H, shown: Shown::default(), cover: None })
     }
 
-    /// A watch for a picture of it: every change is there at once.
-    pub(crate) fn still() -> Result<Self, String> {
-        let w = Self::new()?;
-        w.view.set_motion(false);
-        Ok(w)
+    /// Whether changes from now on move or are there at once.
+    pub(crate) fn set_moving(&self, on: bool) {
+        self.view.set_motion(on);
     }
 
     /// Accent colour (0xRRGGBB), from Setup > Theme.
@@ -1504,6 +1502,12 @@ impl Wrist {
     /// BGRA pixels (`WRIST_SIZE`) when the view changed since the last call.
     pub fn render(&mut self) -> Option<&[u8]> {
         self.canvas.render()
+    }
+
+    /// Like `render`; with `always` the last pixels again when nothing changed.
+    pub(crate) fn frame(&mut self, always: bool) -> Option<&[u8]> {
+        let drew = self.canvas.render().is_some();
+        (drew || always).then_some(&self.canvas.bgra)
     }
 }
 

@@ -4,7 +4,7 @@
 //! In-VR menu: a side rail of pages and grouped lists (rows, switches, segmented choices). The app builds each
 //! page with [`Layout`], which also decides where every control sits, so tests can click them; this view only
 //! draws the model and reports which tab or slot was clicked.
-use crate::{Canvas, HEADER_H, TILE_STEP, WRIST_SIZE, WatchItems, Wrist, WristInfo, ensure_platform};
+use crate::{Canvas, HEADER_H, TILE_STEP, TILES_END, WRIST_SIZE, WatchItems, Wrist, WristInfo, ensure_platform};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -219,10 +219,14 @@ slint::slint! {
             }
             // Chip: a sign for what a tap does (+ adds, - takes away) and the name, always in one weight so that
             // nothing shifts.
-            if s.kind == 14 : Path {
-                x: 12px; y: 11px; width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24;
-                commands: s.on ? "M5 12h14" : "M12 5v14 M5 12h14"; fill: transparent; stroke-width: 2.2px;
-                stroke: s.on ? Theme.accent : #A8A8AF;
+            if s.kind == 14 : Rectangle {
+                x: 16px; y: 15px; width: 14px; height: 14px;
+                Rectangle { x: 0px; y: 6px; width: 14px; height: 2px; background: s.on ? Theme.accent : #A8A8AF; }
+                // The upright of the + folds into the bar.
+                Rectangle {
+                    x: 6px; width: 2px; height: s.on ? 0px : 14px; y: (parent.height - self.height) / 2; background: #A8A8AF;
+                    animate height { duration: root.motion ? 160ms : 0ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+                }
             }
             if s.kind == 14 : Text {
                 x: 40px; width: parent.width - 50px; height: parent.height; text: s.label; font-size: 24px;
@@ -239,6 +243,8 @@ slint::slint! {
 }
 
 pub const MENU_SIZE: (u32, u32) = (800, 600);
+/// The part of the watch the editor's picture shows: its card with every row in use.
+const PICTURE_H: u32 = (HEADER_H + WatchItems::MAX_ROWS as f32 * TILE_STEP + TILES_END) as u32;
 
 /// Center of rail tab `i` in menu pixels (matches the Slint layout above).
 pub fn tab_center(i: usize) -> (f32, f32) {
@@ -638,9 +644,9 @@ impl Layout {
         let (x, y, w) = (self.x, self.top(Col::Full), self.w);
         self.model.groups.push(Group { rect: Rect { x, y, w, h: H }, inset: false });
         let at = (x + (w - WRIST_SIZE.0 as f32) / 2.0, y + 12.0);
-        let used = watch.items.rows().len();
-        // A little lower than the row itself would sit, so it stays clear of the card above it.
-        self.model.outlines = (used..WatchItems::MAX_ROWS)
+        // A little lower than the row itself would sit, so it stays clear of the card above it. The card covers those of
+        // the rows in use, and uncovers them as it shrinks.
+        self.model.outlines = (0..WatchItems::MAX_ROWS)
             .map(|i| Rect { x: at.0 + 12.0, y: at.1 + HEADER_H + 10.0 + i as f32 * TILE_STEP, w: 536.0, h: 68.0 })
             .collect();
         self.model.picture = Some(Picture { at, watch });
@@ -739,25 +745,33 @@ impl Menu {
             return Ok(());
         };
         if self.watch.is_none() {
-            let w = Wrist::still()?;
+            let w = Wrist::new()?;
             if let Some(rgb) = self.accent {
                 w.set_accent(rgb);
             }
             self.watch = Some(w);
         }
         let Some(watch) = &mut self.watch else { return Ok(()) };
+        // There at once when the page opens; from then on the card grows and shrinks as the real watch does.
+        let opens = self.shown.picture.is_none();
+        watch.set_moving(!opens && self.view.get_motion());
         watch.set(&p.watch);
-        let height = watch.height();
-        if let Some(bgra) = watch.render() {
-            let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(WRIST_SIZE.0, height);
+        self.view.set_picture_x(px(p.at.0));
+        self.view.set_picture_y(px(p.at.1));
+        self.copy_picture(opens);
+        Ok(())
+    }
+
+    /// Takes over the watch's next frame, if it has one (`fresh`: also when nothing on it changed).
+    fn copy_picture(&mut self, fresh: bool) {
+        let Some(watch) = &mut self.watch else { return };
+        if let Some(bgra) = watch.frame(fresh) {
+            let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(WRIST_SIZE.0, PICTURE_H);
             for (out, &[b, g, r, a]) in px.make_mut_slice().iter_mut().zip(bgra.as_chunks::<4>().0) {
                 *out = slint::Rgba8Pixel { r, g, b, a };
             }
             self.view.set_picture(slint::Image::from_rgba8_premultiplied(px));
         }
-        self.view.set_picture_x(px(p.at.0));
-        self.view.set_picture_y(px(p.at.1));
-        Ok(())
     }
 
     /// Updates the view; a no-op when nothing changed.
@@ -863,6 +877,9 @@ impl Menu {
 
     /// BGRA pixels (`MENU_SIZE`) when the view changed since the last call.
     pub fn render(&mut self) -> Option<&[u8]> {
+        if self.shown.picture.is_some() {
+            self.copy_picture(false);
+        }
         self.canvas.render()
     }
 }
@@ -879,6 +896,53 @@ mod tests {
         m.pointer_move(uv(at));
         m.pointer_button(uv(at), true);
         m.pointer_button(uv(at), false);
+    }
+
+    #[test]
+    fn the_editors_watch_grows_and_shrinks_with_what_is_picked() {
+        use crate::{WatchItem as I, WatchLayout};
+        let page = |items: &[I]| {
+            let mut l = Layout::rail("Custom");
+            l.stage(WristInfo { layout: WatchLayout::Custom, items: WatchItems::of(items), ..Default::default() });
+            l.chips(vec![Slot::new(SlotKind::Chip, "FPS").on(items.contains(&I::Fps))]);
+            l.finish()
+        };
+        // Whether the card's edge beside the first row is there (the stage behind it is lighter).
+        let covered = |px: &[u8]| px[((84 + 12 + 132 + 34) * MENU_SIZE.0 as usize + 186) * 4 + 1] != 0x1D;
+        let settle = |m: &mut Menu| {
+            let (start, mut last) = (std::time::Instant::now(), Vec::new());
+            while start.elapsed() < std::time::Duration::from_millis(600) {
+                if let Some(px) = m.render() {
+                    last = px.to_vec();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            last
+        };
+        crate::set_motion(true);
+        let mut m = Menu::new().expect("menu");
+        m.set(&page(&[I::Fps]));
+        let first = m.render().expect("drawn").to_vec();
+        crate::set_motion(false);
+        settle(&mut m);
+        m.set(&page(&[]));
+        m.render();
+        let bare = settle(&mut m);
+        assert_ne!(first, bare, "the row went");
+        assert!(m.render().is_none(), "settled: no more drawing");
+        m.set(&page(&[I::Fps]));
+        let start = m.render().expect("drawn").to_vec();
+        assert_ne!(start, first, "it grows, it does not jump");
+        let grown = settle(&mut m);
+        assert!(covered(&grown) && !covered(&bare), "the card covers its new row");
+        assert_eq!(grown, first, "and ends as it looks when the page opens");
+        // Left in the middle of a change, it opens settled.
+        m.set(&page(&[]));
+        m.render();
+        m.set(&super::tests::page());
+        m.render();
+        m.set(&page(&[I::Fps]));
+        assert_eq!(m.render().expect("drawn"), first);
     }
 
     fn page() -> MenuModel {
