@@ -44,6 +44,7 @@ pub const PROVEN_AFTER: Duration = Duration::from_secs(20);
 const TRIAL_LIMIT: Duration = Duration::from_secs(180);
 /// How long a started WristXR waits for the one before it to end (which takes 3 seconds at most).
 const INSTANCE_WAIT: Duration = Duration::from_secs(15);
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const PROBE_LIMIT: Duration = Duration::from_secs(20);
 /// A file just run or written can be held for a moment, by the system or a virus scanner.
 const FILE_WAIT: Duration = Duration::from_secs(5);
@@ -80,6 +81,21 @@ pub fn claim_instance() -> Option<wxr_sys::Instance> {
             return instance;
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Connects to SteamVR. Around an update the version before may have crashed a moment ago, and until SteamVR has cleared
+/// it away its overlays still hold our names: tried again for a while.
+pub fn connect<T>(connect: impl Fn() -> Result<T>) -> Result<T> {
+    let since = Instant::now();
+    loop {
+        match connect() {
+            Err(e) if (on_trial() || rolled_back()) && since.elapsed() < CONNECT_WAIT => {
+                tracing::warn!(%e, "not connected yet; trying again");
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            result => return result,
+        }
     }
 }
 

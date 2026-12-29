@@ -272,7 +272,7 @@ pub fn run() -> Result<(), String> {
     let dir = state_path.parent().ok_or("no config directory")?.to_path_buf();
     let manifest = crate::bindings::install(&dir.join("input")).map_err(err)?;
 
-    let mut vr = Vr::connect()?;
+    let mut vr = updater::connect(Vr::connect)?;
     // SteamVR knows us as an app (dashboard overlay) so it can start us with itself; first run opts in. This comes
     // before the actions, so even the very first launch gets its buttons.
     let app = std::env::current_exe()
