@@ -51,11 +51,16 @@ pub fn cursor_key(hand: Hand) -> u64 {
     u64::MAX - 1 + hand.index() as u64
 }
 
+/// Key of the panel fpsVR shows in games.
+const FPSVR_OVERLAY: &CStr = c"sb.fpsVR.ingameoverlay";
+
 /// Numbers for the wrist: what the game and the user's devices are doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VrStats {
     /// Frame rate of the scene app (game); `None` when no game is presenting.
     pub game_fps: Option<f32>,
+    /// CPU and GPU milliseconds per frame, averaged over the last few; `None` when no game is presenting.
+    pub frame_ms: Option<[f32; 2]>,
     /// Each hand's controller (`Hand::index()`).
     pub controllers: [Battery; 2],
     /// Lowest battery among trackers.
@@ -611,9 +616,7 @@ impl OpenVr {
     }
 
     pub fn stats(&self) -> VrStats {
-        let mut timing = FrameTiming { size: size_of::<FrameTiming>() as u32, ..FrameTiming::default() };
-        let ok = call!(self.compositor, compositor::GET_FRAME_TIMING, fn(*mut FrameTiming, u32) -> u8, &mut timing, 0);
-        let interval = timing.client_frame_interval_ms;
+        let game = self.game_frames();
         let lowest_tracker = (0..ffi::MAX_DEVICES)
             .filter(|&d| {
                 call!(self.system, system::GET_TRACKED_DEVICE_CLASS, fn(u32) -> i32, d) == ffi::CLASS_GENERIC_TRACKER
@@ -621,10 +624,59 @@ impl OpenVr {
             .filter_map(|d| self.battery(d))
             .reduce(f32::min);
         VrStats {
-            game_fps: (ok != 0 && timing.presents > 0 && interval > 0.0).then_some(1000.0 / interval),
+            game_fps: game.map(|(interval, _)| 1000.0 / interval),
+            frame_ms: game.map(|(_, ms)| ms),
             controllers: self.controller_devices().map(|d| self.controller_battery(d)),
             lowest_tracker,
             display_hz: self.display_hz(),
+        }
+    }
+
+    /// Milliseconds from one of the game's frames to the next, and what a frame takes on the CPU and the GPU: averages
+    /// over the last frames, because single ones jump about. `None` when none of them was shown (no game).
+    fn game_frames(&self) -> Option<(f32, [f32; 2])> {
+        const FRAMES: u32 = 16;
+        let (mut sum, mut n, mut shown) = ([0.0; 3], 0.0, false);
+        for ago in 0..FRAMES {
+            let mut t = FrameTiming { size: size_of::<FrameTiming>() as u32, ..FrameTiming::default() };
+            let ok = call!(self.compositor, compositor::GET_FRAME_TIMING, fn(*mut FrameTiming, u32) -> u8, &mut t, ago);
+            let ms = [t.client_frame_interval_ms, t.cpu_ms(), t.gpu_ms()];
+            if ok != 0 && ms.iter().all(|v| v.is_finite() && *v > 0.0) {
+                // The newest frames can still be on their way to the headset.
+                shown |= t.presents > 0;
+                for (s, v) in sum.iter_mut().zip(ms) {
+                    *s += v;
+                }
+                n += 1.0;
+            }
+        }
+        let [interval, cpu, gpu] = sum.map(|s| s / n);
+        shown.then_some((interval, [cpu, gpu]))
+    }
+
+    fn find_overlay(&self, key: &CStr) -> Option<u64> {
+        let mut handle = 0u64;
+        let e =
+            call!(self.overlay, overlay::FIND_OVERLAY, fn(*const c_char, *mut u64) -> i32, key.as_ptr(), &mut handle);
+        (e == 0 && handle != 0).then_some(handle)
+    }
+
+    /// Whether fpsVR's in-game overlay is showing; `None` when fpsVR is not running.
+    pub fn fpsvr(&self) -> Option<bool> {
+        let handle = self.find_overlay(FPSVR_OVERLAY)?;
+        Some(call!(self.overlay, overlay::IS_OVERLAY_VISIBLE, fn(u64) -> u8, handle) != 0)
+    }
+
+    /// Shows or hides fpsVR's in-game overlay (SteamVR lets any app do that by the overlay's key).
+    pub fn show_fpsvr(&self, on: bool) {
+        let Some(handle) = self.find_overlay(FPSVR_OVERLAY) else { return };
+        let e = if on {
+            call!(self.overlay, overlay::SHOW_OVERLAY, fn(u64) -> i32, handle)
+        } else {
+            call!(self.overlay, overlay::HIDE_OVERLAY, fn(u64) -> i32, handle)
+        };
+        if e != 0 {
+            tracing::warn!(error = e, on, "fpsVR's overlay not switched");
         }
     }
 

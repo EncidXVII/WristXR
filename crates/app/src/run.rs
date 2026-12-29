@@ -18,7 +18,7 @@ use wxr_core::keyboard::{CAPS, CHAT, FN, FN_BIT, LALT, LANG, LCTRL, LSHIFT, LWIN
 use wxr_core::math::{Pose, Quat, Vec3};
 use wxr_core::panel::{BANNER_ID, DEFAULT_WIDTH_M, Glance, Hand, MIN_WIDTH_M, Panel, PixelRect, Source};
 use wxr_core::raster;
-use wxr_core::state::{NotifyFrom, State, is_discord_app};
+use wxr_core::state::{NotifyFrom, State, WatchLayout, is_discord_app};
 use wxr_notify_api::{Listener, Toast};
 use wxr_osc::{Chatbox, VRCHAT_ADDR};
 use wxr_sys::{AppToasts, Media, MediaCommand, MediaInfo, ToastAccess};
@@ -186,7 +186,7 @@ impl Surface {
 /// What the watch shows, filtered by the Wrist settings.
 fn wrist_info(
     vr: &Vr,
-    state: &State,
+    session: &Session,
     expanded: bool,
     load: &wxr_sys::Load,
     own_gpu_ms: f32,
@@ -196,8 +196,13 @@ fn wrist_info(
     let (hour, minute) = wxr_sys::local_time();
     let (weekday, day, month) = wxr_sys::local_date();
     let stats = vr.stats();
-    let battery = state.wrist_battery;
+    let state = &session.state;
     let layout = state.wrist_layout;
+    // Custom shows what it was made of; the switches are for the ready-made layouts. Its editor always gets the load:
+    // that is how it knows what this computer reports.
+    let custom = layout == WatchLayout::Custom;
+    let items = state.items();
+    let battery = state.wrist_battery || custom;
     WristInfo {
         hour,
         minute,
@@ -205,22 +210,28 @@ fn wrist_info(
         day,
         month,
         layout,
+        items,
         controllers: stats.controllers.map(|b| b.level.filter(|_| battery)),
         controllers_on: stats.controllers.map(|b| b.on && battery),
         charging: stats.controllers.map(|b| b.charging),
         lowest_tracker: stats.lowest_tracker.filter(|_| battery),
         expanded,
         // The Performance and Game layouts show the load whatever the FPS and load switch says.
-        load: (state.wrist_load || layout.shows_load()).then_some(WristLoad {
-            game_fps: stats.game_fps,
-            target_fps: stats.display_hz,
-            cpu: load.cpu,
-            gpu: load.gpu,
-            own_gpu_ms,
-        }),
+        load: (state.wrist_load
+            || layout.shows_load()
+            || (custom && (items.shows_load() || session.page == Page::WatchItems)))
+            .then_some(WristLoad {
+                game_fps: stats.game_fps,
+                target_fps: stats.display_hz,
+                cpu: load.cpu,
+                gpu: load.gpu,
+                gpu_temp: load.gpu_temp,
+                frame_ms: stats.frame_ms,
+                own_gpu_ms,
+            }),
         toast: toast.map(|(t, _)| (t.source_app.clone(), t.title.clone(), t.content.clone())),
         // The position only shows (and changes) while the watch is open.
-        media: media.filter(|_| state.wrist_media).map(|m| WristMedia {
+        media: media.filter(|_| state.wrist_media || custom).map(|m| WristMedia {
             title: m.title.clone(),
             artist: m.artist.clone(),
             app: m.app.clone(),
@@ -367,8 +378,10 @@ pub fn run() -> Result<(), String> {
     let mut wrist_flags = (false, false);
     let mut last_ms = 0u64;
     let mut glance = Glance::default();
-    let mut sampler = wxr_sys::Sampler::new();
+    let mut sampler = wxr_sys::Sampler::new(plat::adapter(&vr));
     let mut load = wxr_sys::Load::default();
+    // fpsVR's overlay was switched off in our menu.
+    let mut fpsvr_hidden = false;
     let mut timer = GpuTimer::new(&gpu).map_err(err)?;
     // Another app (e.g. XSOverlay) may own the port; the overlay still runs without toasts.
     let mut notifications =
@@ -851,6 +864,10 @@ pub fn run() -> Result<(), String> {
                 }
                 Effect::RedrawKeyboard => redraw_keyboard = true,
                 Effect::Quit => break 'frames,
+                Effect::FpsVr(on) => {
+                    fpsvr_hidden = !on;
+                    vr.show_fpsvr(on);
+                }
                 Effect::ListWindows => session.windows = list_windows(),
                 Effect::Rebind => {
                     if let Err(e) = vr.open_bindings(APP_KEY) {
@@ -934,6 +951,12 @@ pub fn run() -> Result<(), String> {
             stats_at = Instant::now();
             load = sampler.sample();
             refresh_wrist = true;
+            session.fpsvr = vr.fpsvr();
+            // Hidden from our menu it stays hidden, also when fpsVR brings it back by itself.
+            if fpsvr_hidden && session.fpsvr == Some(true) {
+                vr.show_fpsvr(false);
+                session.fpsvr = Some(false);
+            }
             if steamvr.as_ref().is_some_and(|w| !w.alive()) {
                 tracing::info!("SteamVR server is gone; quitting");
                 break 'frames;
@@ -1007,15 +1030,9 @@ pub fn run() -> Result<(), String> {
             refresh_wrist = true;
         }
         if refresh_wrist {
-            let info = wrist_info(
-                &vr,
-                &session.state,
-                wrist_expanded,
-                &load,
-                timer.last_ms(),
-                toast.as_ref(),
-                now_playing.as_ref(),
-            );
+            let info =
+                wrist_info(&vr, &session, wrist_expanded, &load, timer.last_ms(), toast.as_ref(), now_playing.as_ref());
+            session.glance = info.clone();
             let volume = media.volume().filter(|_| wrist_expanded);
             let unread = session.unread();
             let add = WristAdd {
@@ -1257,6 +1274,10 @@ pub fn run() -> Result<(), String> {
         vr.wait_frame(20);
     }
     wxr_sys::exit_watchdog(EXIT_GRACE);
+    // Nobody is left to bring it back.
+    if fpsvr_hidden {
+        vr.show_fpsvr(true);
+    }
     session.persist(&engine.panels, worn_head);
     let saved = session.state.save(&state_path).map_err(err);
     // Started before SteamVR is let go: should that hang, the exit watchdog ends this process and the new version,

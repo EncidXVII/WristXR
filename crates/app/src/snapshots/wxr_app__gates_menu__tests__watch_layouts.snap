@@ -1,6 +1,6 @@
 ---
 source: crates/app/src/gates_menu.rs
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
 Watch layout | What a glance shows
 tab Panels (0)
@@ -11,11 +11,10 @@ tab Setup (0)
   Opening the watch looks the same in every layout
 Back "Back" "" ""
 Choice "Standard" "" "Time, batteries, song" [on]
-Choice "Clock" "" "Time and date"
-Choice "No batteries" "" "Time, date, song"
 Choice "Batteries" "" "Every battery as a number"
 Choice "Music" "" "A small player"
 Choice "Player" "" "Time, date, small player"
-Choice "Performance" "" "FPS, CPU and GPU"
-Choice "Game" "" "Time, date, FPS, CPU, GPU"
+Choice "Performance" "" "FPS, load, frame times"
+Choice "Game" "" "Performance with the date"
 Choice "Compact" "" "One slim bar"
+Choice "Custom" "" "Pick what it shows ›"

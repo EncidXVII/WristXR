@@ -67,10 +67,13 @@ way until you need it: double-tap one button to hide it all. No account, no tele
   the song to the VRChat chatbox (the button lights when sent), the player's volume and mute, switches
   for Show overlay and Keyboard, Add (a window or the next screen, right there on the watch), the Inbox, the menu,
   and fps / load / this overlay's own cost.
-- **Nine watch layouts** for the glance: Standard, Clock, No batteries, Batteries, Music (a small player with
-  back / play / next), Player (Music with the date in place of the batteries), Performance (fps, CPU and GPU),
-  Game (Performance with the date in place of the batteries) and Compact (one slim bar). Messages and low
-  batteries come through in every one, and opening the watch looks the same in all of them.
+- **Seven watch layouts** for the glance: Standard, Batteries, Music (a small player with back / play / next),
+  Player (Music with the date in place of the batteries), Performance (fps, CPU and GPU load, and how many milliseconds a frame takes on each), Game (Performance with the
+  date in place of the batteries) and Compact (one slim bar). Messages and low batteries come through in every one,
+  and opening the watch looks the same in all of them.
+- **Or your own**: Custom shows the time and what you add with + and take away with -: batteries or the date, fps,
+  GPU temperature, CPU and GPU load, frame times, the song. The menu shows the watch while you put it together.
+- **fpsVR**: while it runs, a switch in the menu shows or hides its overlay.
 - **Themes**: eight accent colours (Lime, Mint, Aqua, Sky, Violet, Pink, Amber, White) in Setup > Theme.
 - **Notifications on your wrist**: messages from Discord, Telegram and any other app's Windows notifications
   pop up with a buzz as a banner low in your view (who, the app, and up to three lines of the message; lasers pass
@@ -85,9 +88,13 @@ way until you need it: double-tap one button to hide it all. No account, no tele
 |---|---|
 | ![Watch: 21:37, battery rings for both controllers, and the song playing with a pause button](docs/img/wrist.png) ![Watch with a new Discord message from Alex](docs/img/wrist-message.png) ![Watch warning that the right controller is at 12 percent](docs/img/wrist-low.png) | ![Open watch: seek bar, play, skip, shuffle, share, volume slider, Show overlay and Keyboard switches, Add Window and Screen 2, Inbox, Menu, fps and load](docs/img/wrist-expanded.png) |
 
+| Your own watch | How it is put together |
+|---|---|
+| ![Custom watch: time, battery rings, 90 fps, GPU temperature, CPU and GPU load](docs/img/wrist-custom.png) | ![Menu, Custom page: the watch as it will look, with chips to add or take away batteries, date, FPS, GPU temp, CPU load, GPU load, frame time and song](docs/img/menu-watch-custom.png) |
+
 | Music layout | Performance layout | Compact layout |
 |---|---|---|
-| ![Music layout: time, battery rings, and a two-line player with back, pause and next](docs/img/wrist-layout-music.png) | ![Performance layout: time, battery rings, 90 fps, CPU and GPU bars](docs/img/wrist-layout-performance.png) | ![Compact layout: one bar with the time, battery numbers and the song](docs/img/wrist-layout-compact.png) |
+| ![Music layout: time, battery rings, and a two-line player with back, pause and next](docs/img/wrist-layout-music.png) | ![Performance layout: time, battery rings, 90 fps, CPU and GPU load, CPU and GPU frame times](docs/img/wrist-layout-performance.png) | ![Compact layout: one bar with the time, battery numbers and the song](docs/img/wrist-layout-compact.png) |
 
 ![Toolbar under a window: its name, lock, curve, size, opacity slider, Room / Hand / Head, reset, close](docs/img/toolbar.png)
 
@@ -137,7 +144,7 @@ from the game, and it does not start with the runtime on its own.
 - Keyboard: keys always type in your system layout. On X11 their labels follow it, and the layout can be switched
   from VR; on Wayland the labels show US and switching stays with the desktop.
 - Not on Linux yet: the screen detail pass (on Linux SteamVR shrinks screens itself), key click sounds, and the GPU
-  load on NVIDIA.
+  load and temperature on NVIDIA.
 - **Testing GPU capture (Wayland):** start WristXR with `WRISTXR_DMABUF=1` and screens reach the GPU without a copy
   through the CPU. It falls back to the usual path when the GPU cannot take them; reports of either help.
 
@@ -186,7 +193,7 @@ Run one overlay at a time: two overlays fight over the same controller input and
 - **Watch**: look at your wrist to see it; its pause button works as is. Point at the time with the other hand
   to open the player, volume and quick switches. It grows downward, so nothing moves under your laser. Add >
   Window lists your windows on the watch; pick one and it opens in front of you. Menu > Watch > Layout picks
-  what the glance shows.
+  what the glance shows; Custom there lets you choose each part.
 - **Keyboard**: use both hands at once. Shift / Ctrl / Alt light up and apply to the next key. The language
   key switches input language.
 - **Menu** (side rail): Panels (add a window or screen, recenter, reset layout, Overlay / Keyboard switches, and
@@ -220,7 +227,7 @@ WristXR is in early access (0.9). Where each part stands, and what moves it forw
 | Area | Where it stands | What helps |
 |---|---|---|
 | **Windows** | Works end to end with SteamVR | A [bug report](https://github.com/EncidXVII/WristXR/issues/new/choose) with `selftest-report.zip` when something is off |
-| **Linux (X11 and Wayland)** | Experimental, requires more testing. Still missing there: the screen detail pass, key click sounds, switching the keyboard language from VR on Wayland, GPU load on NVIDIA | Test reports from KDE Plasma, GNOME and other desktops, on X11 and on Wayland, with NVIDIA and AMD cards, and from Monado and WiVRn; fixes for what breaks |
+| **Linux (X11 and Wayland)** | Experimental, requires more testing. Still missing there: the screen detail pass, key click sounds, switching the keyboard language from VR on Wayland, GPU load and temperature on NVIDIA | Test reports from KDE Plasma, GNOME and other desktops, on X11 and on Wayland, with NVIDIA and AMD cards, and from Monado and WiVRn; fixes for what breaks |
 | **Headsets and controllers** | Default bindings for Valve Index, Meta Quest (Touch), HTC Vive, Windows Mixed Reality and Steam Frame (experimental) controllers | A self-test report from your headset, even when everything worked: say which headset, controllers and streaming method |
 | **Steam Frame** | Controller bindings and the Linux build support it; experimental, requires more testing | The "Steam Frame test report" issue template |
 | **Languages** | English only. Every string is in one file, `crates/ui/locales/en-US.ftl`; loading other languages is the next step | Open an issue to claim a language |

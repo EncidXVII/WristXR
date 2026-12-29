@@ -41,6 +41,9 @@ slint::slint! {
     // what it reveals fades in with it. Presses answer on trigger-down. `motion` off (Windows "Animation
     // effects" off) makes every change instant.
     export struct RingView { arc: string, label: string, low: bool, dim: bool, tag: string }
+    // One tile of the closed watch below its top row. kind: 0 fps, 1 GPU temperature, 2 CPU load, 3 GPU load,
+    // 4 frame times, 5 song.
+    export struct TileView { kind: int, x: int, y: int, w: int }
     export struct AddRowView { label: string, tile: string, tile-color: color, value: string, on: bool, screen: bool, enabled: bool }
 
     component Round inherits Rectangle {
@@ -144,23 +147,25 @@ slint::slint! {
         touch := TouchArea { enabled: root.item.enabled; clicked => { root.clicked(); } }
     }
 
-    // Load meter for the Performance strip: label, bar, percent.
+    // Load or time meter: label, bar, value.
     component Meter inherits Rectangle {
         in property <string> label;
+        in property <length> value-w: 58px;
+        in property <brush> label-color: #A8A8AF;
         in property <float> level;
         in property <string> value;
         in property <bool> high;
         height: 68px;
-        Text { x: 0px; height: parent.height; text: root.label; font-size: 24px; color: #A8A8AF; vertical-alignment: center; }
+        Text { x: 0px; height: parent.height; text: root.label; font-size: 24px; color: root.label-color; vertical-alignment: center; }
         Rectangle {
-            x: 52px; y: 30px; width: parent.width - 52px - 64px; height: 8px; border-radius: 4px; background: #2A2A2E;
+            x: 52px; y: 30px; width: parent.width - 52px - root.value-w - 6px; height: 8px; border-radius: 4px; background: #2A2A2E;
             Rectangle {
                 x: 0px; width: parent.width * clamp(root.level, 0, 1); height: 8px; border-radius: 4px;
                 background: root.high ? #FF5A3C : Theme.accent;
             }
         }
         Text {
-            x: parent.width - 58px; width: 58px; height: parent.height; text: root.value; font-size: 24px;
+            x: parent.width - root.value-w; width: root.value-w; height: parent.height; text: root.value; font-size: 24px;
             color: root.high ? #FF8A6E : #F5F5F7; horizontal-alignment: right; vertical-alignment: center;
         }
     }
@@ -191,15 +196,15 @@ slint::slint! {
         default-font-family: "Barlow";
         in property <string> time;
         in property <string> date;
-        // Date beside the time (Clock and No batteries layouts): weekday over day and month.
+        // Date beside the time (Game, Player, and Custom with the date): weekday over day and month.
+        in property <bool> date-right;
         in property <string> weekday;
         in property <string> day-month;
         in property <[RingView]> rings;
         in property <string> ring-track;
         in property <bool> expanded;
         in property <int> card-height;
-        // WatchLayout: 0 Standard, 1 Clock, 2 No batteries, 3 Batteries, 4 Music, 5 Performance, 6 Compact, 7 Game,
-        // 8 Player.
+        // 0 anything else, 1 Custom, 2 Batteries, 3 Music and Player, 4 Compact.
         in property <int> layout;
         // 0 none, 1 music, 2 message, 3 low battery, 4 performance
         in property <int> strip;
@@ -217,6 +222,20 @@ slint::slint! {
         in property <string> cpu-label;
         in property <string> gpu-label;
         in property <string> fps-label;
+        in property <[TileView]> tiles;
+        in property <string> temp-label;
+        in property <string> temp-text;
+        in property <bool> temp-high;
+        // "of 90": the headset's rate, on an fps tile with a row to itself.
+        in property <string> fps-of;
+        in property <string> frame-label;
+        in property <string> ms-label;
+        // CPU and GPU time of a frame; a full bar is all the time the headset's rate leaves.
+        in property <float> cpu-ms;
+        in property <float> gpu-ms;
+        in property <string> cpu-ms-text;
+        in property <string> gpu-ms-text;
+        in property <string> song-artist;
         in property <bool> playing;
         // Seconds on the playing mark's clock; it moves only while `beating` (playing, seen, motion on).
         in property <float> beat;
@@ -269,17 +288,16 @@ slint::slint! {
         height: 840px;
         background: transparent;
 
-        property <bool> compact: root.layout == 6;
+        property <bool> compact: root.layout == 4;
         // The seek bar's time columns: wider when the times carry hours (h:mm:ss).
         property <length> time-w: root.long-times ? 100px : 64px;
-        property <bool> big: root.layout == 4 || root.layout == 8;
-        property <bool> tagged: root.layout == 3;
-        property <bool> date-right: root.layout == 1 || root.layout == 2 || root.layout == 7 || root.layout == 8;
+        property <bool> big: root.layout == 3;
+        property <bool> tagged: root.layout == 2;
         // 0 closed .. 1 open; content shown while it is above 0, so closing fades it out instead of cutting it.
         property <float> open: root.expanded ? 1 : 0;
         animate open { duration: root.motion ? 200ms : 0ms; easing: ease-out; }
         // The date shows under the time only when closed and nothing is on the strip.
-        property <float> date-t: root.strip == 0 && !root.expanded ? 1 : 0;
+        property <float> date-t: root.strip == 0 && !root.expanded && root.layout != 1 ? 1 : 0;
         animate date-t { duration: root.motion ? 150ms : 0ms; easing: ease-out; }
         property <length> card-h: root.card-height * 1px;
         animate card-h { duration: root.motion ? 280ms : 0ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
@@ -287,7 +305,8 @@ slint::slint! {
         property <length> bar-x: (168 + root.rings.length * 58 + (root.rings.length > 0 ? 18 : 0)) * 1px;
         // The glance strip leaves three times faster than the card arrives, so the two never read as one.
         // Clickable as soon as the watch closes, even while the media card is still fading over it.
-        property <bool> strip-shown: (!root.expanded || root.open < 0.34) && root.strip > 0 && !root.compact;
+        property <bool> glance-shown: !root.expanded || root.open < 0.34;
+        property <bool> strip-shown: root.glance-shown && root.strip > 0 && !root.compact;
 
         Rectangle {
             x: 0px; y: 0px; width: 560px; height: root.card-h; border-radius: 28px; background: #0B0B0C; clip: true;
@@ -434,6 +453,74 @@ slint::slint! {
                 }
                 if root.strip == 4 : Meter {
                     x: 346px; y: 0px; width: 172px; label: root.gpu-label; level: root.gpu; value: root.gpu-text; high: root.gpu > 0.9;
+                }
+            }
+
+            // Tiles below: what Custom is made of, and the frame times of Performance and Game.
+            for t in root.tiles : Rectangle {
+                x: t.x * 1px; y: t.y * 1px; width: t.w * 1px; height: 68px; border-radius: 18px; background: #1D1D20;
+                visible: root.glance-shown; opacity: max(0, 1 - root.open * 3);
+                if t.kind == 0 : HorizontalLayout {
+                    x: 18px; height: parent.height; spacing: 6px; alignment: start;
+                    Text {
+                        text: root.fps-text; font-family: "Anton"; font-size: 40px; color: root.fps-low ? #FF5A3C : #F5F5F7;
+                        vertical-alignment: center;
+                    }
+                    Text { text: root.fps-label; font-size: 24px; color: #A8A8AF; vertical-alignment: center; }
+                }
+                if t.kind == 0 && t.w > 300 : Text {
+                    x: parent.width - self.width - 18px; height: parent.height; text: root.fps-of; font-size: 24px;
+                    color: #88888F; vertical-alignment: center;
+                }
+                if t.kind == 1 : Text {
+                    x: 18px; height: parent.height; text: root.temp-label; font-size: 24px; color: #A8A8AF;
+                    vertical-alignment: center;
+                }
+                if t.kind == 1 : Text {
+                    x: parent.width - self.width - 18px; height: parent.height; text: root.temp-text; font-size: 24px;
+                    color: root.temp-high ? #FF8A6E : #F5F5F7; vertical-alignment: center;
+                }
+                if t.kind == 2 : Meter {
+                    x: 18px; y: 0px; width: parent.width - 36px; label: root.cpu-label; level: root.cpu;
+                    value: root.cpu-text; high: root.cpu > 0.9;
+                }
+                if t.kind == 3 : Meter {
+                    x: 18px; y: 0px; width: parent.width - 36px; label: root.gpu-label; level: root.gpu;
+                    value: root.gpu-text; high: root.gpu > 0.9;
+                }
+                if t.kind == 4 : Text {
+                    x: 18px; height: parent.height; text: root.frame-label; font-size: 24px; color: #A8A8AF;
+                    vertical-alignment: center;
+                }
+                if t.kind == 4 : Meter {
+                    x: 102px; y: 0px; width: 180px; label: root.cpu-label; label-color: #88888F; value-w: 52px;
+                    level: root.cpu-ms; value: root.cpu-ms-text; high: root.cpu-ms > 1;
+                }
+                if t.kind == 4 : Meter {
+                    x: 304px; y: 0px; width: 180px; label: root.gpu-label; label-color: #88888F; value-w: 52px;
+                    level: root.gpu-ms; value: root.gpu-ms-text; high: root.gpu-ms > 1;
+                }
+                if t.kind == 4 : Text {
+                    x: 490px; height: parent.height; text: root.ms-label; font-size: 24px; color: #88888F;
+                    vertical-alignment: center;
+                }
+                if t.kind == 5 && root.playing : Wave { x: 18px; y: 26px; t: root.beat; live: root.beating; }
+                if t.kind == 5 : HorizontalLayout {
+                    x: root.playing ? 60px : 18px; width: parent.width - self.x - 76px; height: parent.height; spacing: 8px;
+                    Text {
+                        text: root.media-title; font-size: 24px; color: #F5F5F7; vertical-alignment: center;
+                        overflow: elide; max-width: 260px;
+                    }
+                    if root.song-artist != "" : Text {
+                        text: root.song-artist; font-size: 24px; color: #A8A8AF; vertical-alignment: center;
+                        overflow: elide; horizontal-stretch: 1;
+                    }
+                }
+                if t.kind == 5 : Round {
+                    x: 476px; y: 8px; width: 52px; height: 52px;
+                    icon: root.playing ? "M7 5h3v14H7z M14 5h3v14h-3z" : "M8 5v14l11-7z"; filled: true;
+                    tint: #0B0B0C; fill-color: #F5F5F7; lit: true;
+                    clicked => { root.action(5); }
                 }
             }
 
@@ -665,6 +752,11 @@ const STRIP_END: f32 = 212.0;
 /// Closed with nothing on the strip, in the layouts that put the date under the time: a line for it, then the
 /// card's bottom margin below.
 const DATE_END: f32 = 152.0;
+/// From one row of the closed watch to the next, and the card's edge below the last one.
+const TILE_STEP: f32 = 76.0;
+const TILES_END: f32 = 4.0;
+/// Degrees from which the GPU temperature shows red.
+const HOT_GPU: f32 = 85.0;
 /// The Music layout's two-line card.
 const BIG_END: f32 = 240.0;
 /// Player card plus the gap under it.
@@ -676,7 +768,7 @@ pub const WRIST_ADD_WINDOWS: usize = 4;
 /// Share of the headset's rate under which the Performance layout shows fps in red (a bar turns red above 90 %).
 const LOW_FPS: f32 = 0.9;
 
-pub use wxr_core::state::WatchLayout;
+pub use wxr_core::state::{WatchItem, WatchItems, WatchLayout};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WristInput {
@@ -817,6 +909,10 @@ pub struct WristInfo {
     pub month: u16,
     /// What the closed watch shows.
     pub layout: WatchLayout,
+    /// What it is made of when that is Custom.
+    pub items: WatchItems,
+    /// A picture of the watch for its editor: a message or a low battery does not cover the row being picked.
+    pub preview: bool,
     /// 0..1 per hand, left then right.
     pub controllers: [Option<f32>; 2],
     /// The controller is connected: its ring shows even when it reports no level (an empty ring, dim label), so the
@@ -891,6 +987,10 @@ pub struct WristLoad {
     pub target_fps: Option<f32>,
     pub cpu: Option<f32>,
     pub gpu: Option<f32>,
+    /// Degrees Celsius.
+    pub gpu_temp: Option<f32>,
+    /// CPU and GPU milliseconds per frame.
+    pub frame_ms: Option<[f32; 2]>,
     pub own_gpu_ms: f32,
 }
 
@@ -901,6 +1001,7 @@ struct Shown {
     expanded: bool,
     media: bool,
     strip: i32,
+    tiles: Vec<TileView>,
     body_y: f32,
     list_y: f32,
     adding: bool,
@@ -920,6 +1021,42 @@ pub struct Wrist {
     shown: Shown,
     /// The cover last handed to the view (a new picture only when the song's cover changes).
     cover: Option<std::sync::Arc<[u8]>>,
+}
+
+/// Tiles of the closed watch: its rows from the top one down, without the first when `covered` (a message or a warning
+/// has its place).
+fn tiles(layout: WatchLayout, items: WatchItems, song: bool, covered: bool) -> Vec<TileView> {
+    let rows = match layout {
+        WatchLayout::Custom => items.rows(),
+        // The top row is the strip's.
+        WatchLayout::Performance | WatchLayout::Game => vec![vec![], vec![WatchItem::FrameTime]],
+        _ => Vec::new(),
+    };
+    let mut out = Vec::new();
+    // Nothing playing: the song's row, always the last one, goes and the card ends above it.
+    for (i, row) in rows.iter().filter(|r| song || **r != [WatchItem::Song]).enumerate() {
+        for (j, item) in row.iter().enumerate() {
+            let kind = match item {
+                WatchItem::Fps => 0,
+                WatchItem::GpuTemp => 1,
+                WatchItem::CpuLoad => 2,
+                WatchItem::GpuLoad => 3,
+                WatchItem::FrameTime => 4,
+                WatchItem::Song => 5,
+                WatchItem::Batteries | WatchItem::Date => continue,
+            };
+            if !(covered && i == 0) {
+                let (x, w) = if row.len() > 1 { (12 + 272 * j as i32, 264) } else { (12, 536) };
+                out.push(TileView { kind, x, y: (HEADER_H + TILE_STEP * i as f32) as i32, w });
+            }
+        }
+    }
+    out
+}
+
+/// One decimal, none from 100 up, so it keeps its width.
+fn millis(v: Option<f32>) -> String {
+    v.map_or_else(|| "–".to_owned(), |v| if v < 99.95 { format!("{v:.1}") } else { format!("{v:.0}") })
 }
 
 fn percent(v: Option<f32>) -> String {
@@ -987,9 +1124,19 @@ impl Wrist {
         view.set_fps_label(t("wrist-fps"));
         view.set_cpu_label(t("wrist-cpu"));
         view.set_gpu_label(t("wrist-gpu"));
+        view.set_temp_label(t("wrist-gpu-temp"));
+        view.set_frame_label(t("wrist-frame"));
+        view.set_ms_label(t("wrist-ms"));
         view.set_ring_track(RING_TRACK.into());
         view.set_motion(motion());
         Ok(Self { view, canvas, strings, inputs, targets, card: HEADER_H, shown: Shown::default(), cover: None })
+    }
+
+    /// A watch for a picture of it: every change is there at once.
+    pub(crate) fn still() -> Result<Self, String> {
+        let w = Self::new()?;
+        w.view.set_motion(false);
+        Ok(w)
     }
 
     /// Accent colour (0xRRGGBB), from Setup > Theme.
@@ -1012,19 +1159,28 @@ impl Wrist {
         let v = &self.view;
         let layout = w.layout;
         let compact = layout == L::Compact;
-        let big = layout.shows_player();
-        v.set_layout(layout.view_index());
+        let big = matches!(layout, L::Music | L::Player);
+        let custom = layout == L::Custom;
+        let date_right = matches!(layout, L::Game | L::Player) || (custom && w.items.has(WatchItem::Date));
+        v.set_layout(match layout {
+            L::Standard | L::Performance | L::Game => 0,
+            L::Custom => 1,
+            L::Batteries => 2,
+            L::Music | L::Player => 3,
+            L::Compact => 4,
+        });
+        v.set_date_right(date_right);
         v.set_time(format!("{:02}:{:02}", w.hour, w.minute).into());
 
-        // Battery rings: L / R (numbers when open), plus the lowest tracker. Clock and No batteries show them only
-        // open; Batteries and Compact always with numbers.
+        // Battery rings: L / R (numbers when open), plus the lowest tracker. Game, Player, and Custom without them,
+        // show them only open; Batteries and Compact always with numbers.
         // (level, connected, charging, short label, warning name)
         let devices = [
             (w.controllers[0], w.controllers_on[0], w.charging[0], "L", "wrist-left-controller"),
             (w.controllers[1], w.controllers_on[1], w.charging[1], "R", "wrist-right-controller"),
             (w.lowest_tracker, false, false, "T", "wrist-tracker"),
         ];
-        let show_rings = w.expanded || !layout.date_beside();
+        let show_rings = w.expanded || if custom { w.items.has(WatchItem::Batteries) } else { !date_right };
         let numbers = w.expanded || matches!(layout, L::Batteries | L::Compact);
         let tag = |short: &str| if layout == L::Batteries { short.into() } else { Default::default() };
         let rings: Vec<RingView> = devices
@@ -1061,7 +1217,9 @@ impl Wrist {
             .filter_map(|&(level, _, charging, _, name)| {
                 level.filter(|l| *l < LOW_BATTERY && !charging).map(|l| (l, name))
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|_| !w.preview);
+        let toast = w.toast.as_ref().filter(|_| !w.preview);
 
         // One line under the time: a new message, else a low battery, else what the layout is about.
         let artist = |m: &WristMedia, dot: bool| match (m.artist.is_empty(), dot) {
@@ -1069,13 +1227,13 @@ impl Wrist {
             (false, true) => format!("· {}", m.artist),
             (false, false) => m.artist.clone(),
         };
-        let (strip, title, text) = match (&w.toast, low, &w.media) {
+        let (strip, title, text) = match (toast, low, &w.media) {
             (Some((_, title, body)), _, _) => (2, title.clone(), body.clone()),
             (None, Some((level, device)), _) => {
                 let args = [("device", s.get(device, &[])), ("level", percent(Some(level)))];
                 (3, s.get("wrist-low", &args), String::new())
             }
-            _ if matches!(layout, L::Clock | L::Batteries) => (0, String::new(), String::new()),
+            _ if matches!(layout, L::Custom | L::Batteries) => (0, String::new(), String::new()),
             _ if layout.shows_load() => match &w.load {
                 Some(_) => (4, String::new(), String::new()),
                 None => (0, String::new(), String::new()),
@@ -1086,7 +1244,7 @@ impl Wrist {
         v.set_strip(strip);
         v.set_strip_title(title.into());
         v.set_strip_text(text.into());
-        let tile = w.toast.as_ref().map(|(app, _, _)| Slot::default().tile(app));
+        let tile = toast.map(|(app, _, _)| Slot::default().tile(app));
         v.set_strip_tile(tile.as_ref().map_or_else(Default::default, |t| t.tile.as_str().into()));
         v.set_strip_tile_color(rgb(tile.map_or(0, |t| t.tile_color)));
         v.set_strip_time(s.get("wrist-now", &[]).into());
@@ -1097,6 +1255,22 @@ impl Wrist {
         v.set_gpu(load.gpu.unwrap_or(0.0));
         v.set_cpu_text(percent(load.cpu).into());
         v.set_gpu_text(percent(load.gpu).into());
+        v.set_temp_text(load.gpu_temp.map_or_else(|| "–".to_owned(), |t| format!("{t:.0}°")).into());
+        v.set_temp_high(load.gpu_temp.is_some_and(|t| t >= HOT_GPU));
+        let of = load.target_fps.map(|hz| s.get("wrist-fps-of", &[("hz", format!("{hz:.0}"))]));
+        v.set_fps_of(of.unwrap_or_default().into());
+        // Bars: share of the time one frame has at the headset's rate (no bar without a rate).
+        let [cpu_ms, gpu_ms] = [0, 1].map(|i| load.frame_ms.map(|ms| ms[i]));
+        let share = |ms: Option<f32>| ms.zip(load.target_fps).map_or(0.0, |(ms, hz)| ms * hz / 1000.0);
+        v.set_cpu_ms(share(cpu_ms));
+        v.set_gpu_ms(share(gpu_ms));
+        v.set_cpu_ms_text(millis(cpu_ms).into());
+        v.set_gpu_ms_text(millis(gpu_ms).into());
+        let tiles = tiles(layout, w.items, w.media.is_some(), matches!(strip, 2 | 3));
+        // Kept while they stay the same, so a press on the song's button lands even as the numbers change.
+        if tiles != self.shown.tiles {
+            v.set_tiles(ModelRc::new(VecModel::from(tiles.clone())));
+        }
         let weekday = s.get(&format!("day-{}", w.weekday % 7), &[]);
         let month = s.get(&format!("month-{}", w.month.clamp(1, 12)), &[]);
         let day_month = s.get("wrist-day-month", &[("day", w.day.to_string()), ("month", month.clone())]);
@@ -1123,6 +1297,7 @@ impl Wrist {
         }
         v.set_playing(media.playing);
         v.set_media_title(media.title.as_str().into());
+        v.set_song_artist(artist(&media, true).into());
         let sub = match (media.artist.is_empty(), media.app.is_empty()) {
             (false, false) => s.get("wrist-media-sub", &[("artist", media.artist.clone()), ("app", media.app.clone())]),
             (true, _) => media.app.clone(),
@@ -1225,6 +1400,8 @@ impl Wrist {
             list_y + LIST_H + below
         } else if compact {
             COMPACT_H
+        } else if let Some(last) = tiles.last() {
+            last.y as f32 + TILE_STEP + TILES_END
         } else if strip > 0 {
             if big { BIG_END } else { STRIP_END }
         } else if matches!(layout, WatchLayout::Standard | WatchLayout::Music) {
@@ -1239,6 +1416,7 @@ impl Wrist {
             expanded: w.expanded,
             media: w.media.is_some(),
             strip,
+            tiles,
             body_y,
             list_y,
             adding,
@@ -1255,6 +1433,11 @@ impl Wrist {
         y < if expanded { self.card } else { top }
     }
 
+    /// Height of the card as last drawn (it grows down from the top edge).
+    pub fn height(&self) -> u32 {
+        self.card as u32
+    }
+
     /// Where a control sits (wrist pixels) as last drawn; `None` when it is not drawn.
     pub fn center(&self, input: WristInput) -> Option<(f32, f32)> {
         use WristInput::*;
@@ -1265,14 +1448,20 @@ impl Wrist {
         let pick = |want: WristInput| g.adding.then(|| g.targets.iter().position(|t| *t == want).map(listed)).flatten();
         let add_y = g.list_y + 2.0 * ROW + ROW / 2.0;
         let closed_song = !g.expanded && g.strip == 1;
+        let song_tile = g.tiles.iter().find(|t| t.kind == 5 && !g.expanded);
         match input {
+            PlayPause if song_tile.is_some() => song_tile.map(|t| (514.0, t.y as f32 + 34.0)),
             PlayPause if closed_song => Some(match g.layout {
                 WatchLayout::Compact => (522.0, COMPACT_H / 2.0),
-                l if l.shows_player() => (12.0 + 434.0, HEADER_H + 48.0),
+                WatchLayout::Music | WatchLayout::Player => (12.0 + 434.0, HEADER_H + 48.0),
                 _ => (514.0, 166.0),
             }),
-            Previous if closed_song && g.layout.shows_player() => Some((12.0 + 370.0, HEADER_H + 48.0)),
-            Next if closed_song && g.layout.shows_player() => Some((12.0 + 498.0, HEADER_H + 48.0)),
+            Previous if closed_song && matches!(g.layout, WatchLayout::Music | WatchLayout::Player) => {
+                Some((12.0 + 370.0, HEADER_H + 48.0))
+            }
+            Next if closed_song && matches!(g.layout, WatchLayout::Music | WatchLayout::Player) => {
+                Some((12.0 + 498.0, HEADER_H + 48.0))
+            }
             _ if !g.expanded => None,
             AddBack => g.adding.then_some((280.0, g.body_y + ROW / 2.0)),
             AddScreen if g.adding => pick(AddScreen),
@@ -1547,6 +1736,8 @@ mod tests {
                 target_fps: Some(90.0),
                 cpu: Some(0.23),
                 gpu: Some(0.95),
+                gpu_temp: Some(64.0),
+                frame_ms: Some([4.2, 12.6]),
                 own_gpu_ms: 0.01,
             }),
             ..WristInfo::default()
@@ -1561,14 +1752,13 @@ mod tests {
         // (layout, rings closed, strip with a song playing, closed card height)
         let want = [
             (L::Standard, 3, 1, STRIP_END),
-            (L::Clock, 0, 0, HEADER_H),
-            (L::NoBatteries, 0, 1, STRIP_END),
             (L::Batteries, 3, 0, HEADER_H),
             (L::Music, 3, 1, BIG_END),
-            (L::Performance, 3, 4, STRIP_END),
-            (L::Compact, 2, 1, COMPACT_H),
-            (L::Game, 0, 4, STRIP_END),
             (L::Player, 0, 1, BIG_END),
+            (L::Performance, 3, 4, STRIP_END + TILE_STEP),
+            (L::Compact, 2, 1, COMPACT_H),
+            (L::Game, 0, 4, STRIP_END + TILE_STEP),
+            (L::Custom, 0, 0, HEADER_H),
         ];
         for (layout, rings, strip, height) in want {
             wrist.set(&base(layout));
@@ -1586,7 +1776,9 @@ mod tests {
             assert!(rings.len() >= 2 && rings[0].label == "80", "{layout:?} open rings: {rings:?}");
         }
         // Nothing playing: the date gets its own line under the time, which stays where it was.
-        for (layout, height) in [(L::Standard, DATE_END), (L::Music, DATE_END), (L::Clock, HEADER_H)] {
+        for (layout, height) in
+            [(L::Standard, DATE_END), (L::Music, DATE_END), (L::Player, HEADER_H), (L::Custom, HEADER_H)]
+        {
             wrist.set(&WristInfo { media: None, ..base(layout) });
             assert_eq!(wrist.view.get_strip(), 0, "{layout:?} quiet strip");
             assert_eq!(wrist.view.get_card_height(), height as i32, "{layout:?} quiet height");
@@ -1597,8 +1789,45 @@ mod tests {
         wrist.set(&base(L::Performance));
         assert!(wrist.view.get_fps_low(), "70 fps on a 90 Hz headset is low");
         // A low battery still warns where batteries are hidden.
-        wrist.set(&WristInfo { controllers: [Some(0.1), Some(0.65)], ..base(L::Clock) });
+        wrist.set(&WristInfo { controllers: [Some(0.1), Some(0.65)], ..base(L::Custom) });
         assert_eq!(wrist.view.get_strip(), 3);
+    }
+
+    #[test]
+    fn custom_is_made_of_what_was_picked() {
+        use WatchItem as I;
+        use slint::Model;
+        let mut wrist = Wrist::new().expect("wrist");
+        let custom = |items: &[I]| WristInfo { items: WatchItems::of(items), ..base(WatchLayout::Custom) };
+        let drawn = |w: &Wrist| w.shown.tiles.iter().map(|t| (t.kind, t.x, t.y, t.w)).collect::<Vec<_>>();
+        let full = custom(&[I::Batteries, I::Fps, I::GpuTemp, I::FrameTime, I::Song]);
+        wrist.set(&full);
+        assert!(wrist.render().is_some());
+        let rows = [(0, 12, 132, 264), (1, 284, 132, 264), (4, 12, 208, 536), (5, 12, 284, 536)];
+        assert_eq!(drawn(&wrist), rows);
+        assert_eq!((wrist.view.get_card_height(), wrist.view.get_rings().row_count()), (364, 3));
+        press(&mut wrist, WristInput::PlayPause);
+        assert_eq!(wrist.take_inputs(), [WristInput::PlayPause]);
+        // At 90 Hz a frame has 11.1 ms: the GPU is over it, the CPU is not.
+        assert!(wrist.view.get_gpu_ms() > 1.0 && wrist.view.get_cpu_ms() < 1.0);
+        // A message takes the top row; nothing else moves.
+        let toast = Some(("Vesktop".into(), "Alex".into(), "on in 5?".into()));
+        wrist.set(&WristInfo { toast: toast.clone(), ..full.clone() });
+        assert_eq!((wrist.view.get_strip(), wrist.view.get_card_height()), (2, 364));
+        assert_eq!(drawn(&wrist), rows[2..]);
+        // The editor's picture stays what is being picked.
+        wrist.set(&WristInfo { toast, controllers: [Some(0.1); 2], preview: true, ..full.clone() });
+        assert_eq!((wrist.view.get_strip(), drawn(&wrist).len()), (0, 4));
+        // Nothing playing: its row goes, the rest stays.
+        wrist.set(&WristInfo { media: None, ..full });
+        assert_eq!((drawn(&wrist), wrist.view.get_card_height()), (rows[..3].to_vec(), 288));
+        // One left in a row takes all of it.
+        wrist.set(&custom(&[I::Date, I::CpuLoad]));
+        assert_eq!((drawn(&wrist), wrist.view.get_rings().row_count()), (vec![(2, 12, 132, 536)], 0));
+        // Even with nothing picked a message has its place.
+        let toast = Some(("Vesktop".into(), "Alex".into(), "on in 5?".into()));
+        wrist.set(&WristInfo { toast, ..custom(&[]) });
+        assert_eq!((wrist.view.get_strip(), wrist.view.get_card_height()), (2, STRIP_END as i32));
     }
 
     #[test]

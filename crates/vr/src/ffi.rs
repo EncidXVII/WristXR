@@ -48,6 +48,7 @@ pub mod system {
     pub const ACKNOWLEDGE_QUIT_EXITING: usize = 47;
 }
 pub mod overlay {
+    pub const FIND_OVERLAY: usize = 0;
     pub const CREATE_OVERLAY: usize = 1;
     pub const DESTROY_OVERLAY: usize = 3;
     pub const SET_OVERLAY_ALPHA: usize = 16;
@@ -59,6 +60,7 @@ pub mod overlay {
     pub const SET_OVERLAY_TRANSFORM_TRACKED_DEVICE_RELATIVE: usize = 35;
     pub const SHOW_OVERLAY: usize = 43;
     pub const HIDE_OVERLAY: usize = 44;
+    pub const IS_OVERLAY_VISIBLE: usize = 45;
     pub const WAIT_FRAME_SYNC: usize = 47;
     pub const SET_OVERLAY_TEXTURE: usize = 60;
     pub const IS_DASHBOARD_VISIBLE: usize = 68;
@@ -161,6 +163,21 @@ pub struct FrameTiming {
     pub vsyncs_ready: u32,
     pub vsyncs_to_first_view: u32,
     pub transfer_latency_ms: f32,
+}
+
+impl FrameTiming {
+    /// CPU time of the frame: from the game having its poses to its last eye handed in, plus SteamVR's own share.
+    pub fn cpu_ms(&self) -> f32 {
+        let [_, _, _, _, compositor_cpu, _] = self.render_ms;
+        let [_, _, _, asked, poses_ready, frame_ready, ..] = self.timeline_ms;
+        // A game that asks late finds its poses waiting: its frame starts when it asks.
+        frame_ready - poses_ready.max(asked) + compositor_cpu
+    }
+
+    /// GPU time of the frame, SteamVR's own work included.
+    pub fn gpu_ms(&self) -> f32 {
+        self.render_ms[2]
+    }
 }
 
 /// `VRVulkanTextureData_t`: what `Texture::handle` points at for a Vulkan texture.
@@ -297,6 +314,18 @@ mod tests {
     }
 
     #[test]
+    fn frame_times_count_the_games_work_and_not_its_waiting() {
+        // Two frames SteamVR reported for a game that works 3 ms: it waited for its poses, then it asked late.
+        for (asked, ready, done) in [(-11.81, -8.02, -4.94), (-6.56, -10.67, -3.32)] {
+            let mut t = FrameTiming::default();
+            t.timeline_ms[3..6].copy_from_slice(&[asked, ready, done]);
+            t.render_ms = [0.01, 5.67, 5.72, 0.04, 0.5, 0.0];
+            assert!((3.5..3.8).contains(&t.cpu_ms()), "{}", t.cpu_ms());
+            assert_eq!(t.gpu_ms(), 5.72);
+        }
+    }
+
+    #[test]
     fn table_indices_match_header() {
         let checks: &[(&str, &str, usize)] = &[
             ("IVRSystem", "GetDXGIOutputInfo", system::GET_DXGI_OUTPUT_INFO),
@@ -349,6 +378,8 @@ mod tests {
             ),
             ("IVROverlay", "ShowOverlay", overlay::SHOW_OVERLAY),
             ("IVROverlay", "HideOverlay", overlay::HIDE_OVERLAY),
+            ("IVROverlay", "FindOverlay", overlay::FIND_OVERLAY),
+            ("IVROverlay", "IsOverlayVisible", overlay::IS_OVERLAY_VISIBLE),
             ("IVROverlay", "WaitFrameSync", overlay::WAIT_FRAME_SYNC),
             ("IVROverlay", "SetOverlayTexture", overlay::SET_OVERLAY_TEXTURE),
             ("IVRInput", "SetActionManifestPath", input::SET_ACTION_MANIFEST_PATH),
@@ -386,6 +417,16 @@ mod tests {
         assert_eq!(size_of::<PoseData>(), 96);
         assert_eq!(size_of::<ActiveActionSet>(), 32);
         assert_eq!(size_of::<FrameTiming>(), 192);
+        // The two arrays name their fields only by position: hold them to the header's order.
+        let start = HEADER.find("typedef struct Compositor_FrameTiming").expect("struct in header");
+        let floats: Vec<&str> = HEADER[start..]
+            .lines()
+            .take_while(|l| !l.starts_with('}'))
+            .filter_map(|l| l.trim().strip_prefix("float ")?.split(';').next())
+            .collect();
+        assert_eq!((floats[2], floats[4]), ("m_flTotalRenderGpuMs", "m_flCompositorRenderCpuMs"));
+        assert_eq!(floats[7 + 3], "m_flWaitGetPosesCalledMs");
+        assert_eq!((floats[7 + 4], floats[7 + 5]), ("m_flNewPosesReadyMs", "m_flNewFrameReadyMs"));
         assert_eq!(size_of::<VrEvent>(), if cfg!(unix) { 60 } else { 64 });
     }
 }
