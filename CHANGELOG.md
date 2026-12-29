@@ -3,7 +3,7 @@
 All notable changes to WristXR. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions: [Semantic Versioning](https://semver.org/).
 
-## [0.9.4] - 2026-12-29
+## [0.9.5] - 2026-12-29
 
 ### Fixed
 - Hide and show again puts the main screen straight in front of you, at the distance and height you gave it, with
@@ -11,6 +11,8 @@ versions: [Semantic Versioning](https://semver.org/).
   you turned away brought it back in the same wrong place.
 - The same at the next SteamVR start: where you took the headset off no longer shifts the layout, and it is placed
   once the headset sits on your head, not while you are still putting it on.
+- Linux: a D-Bus message with an unknown field could cut WristXR off from notifications, tray and screen sharing
+  (RUSTSEC-2026-0724, fixed in zbus 5.19.2).
 
 ## [0.9.3] - 2026-12-14
 
