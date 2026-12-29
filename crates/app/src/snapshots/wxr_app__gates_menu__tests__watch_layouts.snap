@@ -13,6 +13,7 @@ Back "Back" "" ""
 Choice "Standard" "" "Time, batteries, song" [on]
 Choice "Batteries" "" "Every battery as a number"
 Choice "Music" "" "A small player"
+Choice "Player" "" "Time, date, small player"
 Choice "Performance" "" "FPS, load, frame times"
 Choice "Game" "" "Performance with the date"
 Choice "Compact" "" "One slim bar"

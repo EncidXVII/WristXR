@@ -106,6 +106,8 @@ pub enum WatchLayout {
     Batteries,
     /// Time, batteries, and a small two-line player.
     Music,
+    /// Music with the date where the batteries were.
+    Player,
     /// Time, batteries, and game fps with CPU and GPU load and frame times.
     Performance,
     /// One slim bar: time, battery numbers, the song.
@@ -118,8 +120,16 @@ pub enum WatchLayout {
 
 impl WatchLayout {
     /// In the order Watch > Layout lists them.
-    pub const ALL: [Self; 7] =
-        [Self::Standard, Self::Batteries, Self::Music, Self::Performance, Self::Game, Self::Compact, Self::Custom];
+    pub const ALL: [Self; 8] = [
+        Self::Standard,
+        Self::Batteries,
+        Self::Music,
+        Self::Player,
+        Self::Performance,
+        Self::Game,
+        Self::Compact,
+        Self::Custom,
+    ];
 
     /// Shows fps, load and frame times when closed (whatever the FPS and load switch says).
     pub fn shows_load(self) -> bool {
@@ -132,6 +142,7 @@ impl WatchLayout {
         WatchItems::of(match self {
             Self::Standard | Self::Music | Self::Compact => &[I::Batteries, I::Song],
             Self::Batteries => &[I::Batteries],
+            Self::Player => &[I::Date, I::Song],
             Self::Performance | Self::Custom => &[I::Batteries, I::Fps, I::CpuLoad, I::GpuLoad, I::FrameTime],
             Self::Game => &[I::Date, I::Fps, I::CpuLoad, I::GpuLoad, I::FrameTime],
         })
@@ -143,6 +154,7 @@ impl WatchLayout {
             Self::Standard => ("layout-standard", "layout-standard-hint"),
             Self::Batteries => ("layout-batteries", "layout-batteries-hint"),
             Self::Music => ("layout-music", "layout-music-hint"),
+            Self::Player => ("layout-player", "layout-player-hint"),
             Self::Performance => ("layout-performance", "layout-performance-hint"),
             Self::Compact => ("layout-compact", "layout-compact-hint"),
             Self::Game => ("layout-game", "layout-game-hint"),
@@ -368,8 +380,7 @@ impl State {
         self.wrist_items.unwrap_or_else(|| self.wrist_layout.as_items())
     }
 
-    /// Reads a settings file. Layouts up to 0.9.5 that Custom took over come back as the same watch made with it;
-    /// Player is Music.
+    /// Reads a settings file. Layouts up to 0.9.5 that Custom took over come back as the same watch made with it.
     fn parse(bytes: &[u8]) -> serde_json::Result<Self> {
         let mut v: serde_json::Value = serde_json::from_slice(bytes)?;
         let song = v["wrist_media"].as_bool().unwrap_or(true);
@@ -377,10 +388,6 @@ impl State {
             Some("Clock") => Some(WatchItems::of(&[WatchItem::Date])),
             Some("NoBatteries") if song => Some(WatchItems::of(&[WatchItem::Date, WatchItem::Song])),
             Some("NoBatteries") => Some(WatchItems::of(&[WatchItem::Date])),
-            Some("Player") => {
-                v["wrist_layout"] = "Music".into();
-                None
-            }
             _ => None,
         };
         if let Some(items) = custom {
@@ -441,7 +448,7 @@ mod tests {
         assert_eq!((s.wrist_layout, s.items()), (WatchLayout::Custom, WatchItems::of(&[I::Date, I::Song])));
         let s = load(r#"{"wrist_layout":"NoBatteries","wrist_media":false}"#);
         assert_eq!(s.items(), WatchItems::of(&[I::Date]));
-        assert_eq!(load(r#"{"wrist_layout":"Player"}"#).wrist_layout, WatchLayout::Music);
+        assert_eq!(load(r#"{"wrist_layout":"Player"}"#).wrist_layout, WatchLayout::Player);
         assert_eq!(load(r#"{"wrist_layout":"Game"}"#).wrist_layout, WatchLayout::Game);
         assert_eq!(load("{}"), State::default());
         assert!(State::parse(b"[1]").is_err() && State::parse(b"{").is_err(), "a damaged file is still reported");

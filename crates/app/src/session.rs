@@ -1176,7 +1176,7 @@ impl Session {
                             add(&mut acts, Act::Layout(layout), choice)
                         })
                         .collect();
-                    l.rows(Col::Full, rows, 56.0);
+                    l.rows(Col::Full, rows, 52.0);
                 }
                 l.footer(t("layout-footer"), None);
                 l.finish()

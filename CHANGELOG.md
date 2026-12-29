@@ -16,8 +16,8 @@ versions: [Semantic Versioning](https://semver.org/).
 ### Changed
 - The fps on the watch is an average of the last frames, so it no longer jumps about, and it no longer blanks when the
   newest frame is still on its way to the headset.
-- Clock, No batteries and Player are gone from the layouts. A watch set to Clock or No batteries looks the same as
-  before, now as a Custom one; Player becomes Music.
+- Clock and No batteries are gone from the layouts. A watch set to one of them looks the same as before, now as a
+  Custom one.
 
 ### Fixed
 - Linux: the laser's pointer dot shows in SteamVR.

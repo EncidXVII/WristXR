@@ -196,7 +196,7 @@ slint::slint! {
         default-font-family: "Barlow";
         in property <string> time;
         in property <string> date;
-        // Date beside the time (Game, and Custom with the date): weekday over day and month.
+        // Date beside the time (Game, Player, and Custom with the date): weekday over day and month.
         in property <bool> date-right;
         in property <string> weekday;
         in property <string> day-month;
@@ -204,7 +204,7 @@ slint::slint! {
         in property <string> ring-track;
         in property <bool> expanded;
         in property <int> card-height;
-        // 0 anything else, 1 Custom, 2 Batteries, 3 Music, 4 Compact.
+        // 0 anything else, 1 Custom, 2 Batteries, 3 Music and Player, 4 Compact.
         in property <int> layout;
         // 0 none, 1 music, 2 message, 3 low battery, 4 performance
         in property <int> strip;
@@ -1159,21 +1159,21 @@ impl Wrist {
         let v = &self.view;
         let layout = w.layout;
         let compact = layout == L::Compact;
-        let big = layout == L::Music;
+        let big = matches!(layout, L::Music | L::Player);
         let custom = layout == L::Custom;
-        let date_right = layout == L::Game || (custom && w.items.has(WatchItem::Date));
+        let date_right = matches!(layout, L::Game | L::Player) || (custom && w.items.has(WatchItem::Date));
         v.set_layout(match layout {
             L::Standard | L::Performance | L::Game => 0,
             L::Custom => 1,
             L::Batteries => 2,
-            L::Music => 3,
+            L::Music | L::Player => 3,
             L::Compact => 4,
         });
         v.set_date_right(date_right);
         v.set_time(format!("{:02}:{:02}", w.hour, w.minute).into());
 
-        // Battery rings: L / R (numbers when open), plus the lowest tracker. Game, and Custom without them, show them
-        // only open; Batteries and Compact always with numbers.
+        // Battery rings: L / R (numbers when open), plus the lowest tracker. Game, Player, and Custom without them,
+        // show them only open; Batteries and Compact always with numbers.
         // (level, connected, charging, short label, warning name)
         let devices = [
             (w.controllers[0], w.controllers_on[0], w.charging[0], "L", "wrist-left-controller"),
@@ -1453,11 +1453,15 @@ impl Wrist {
             PlayPause if song_tile.is_some() => song_tile.map(|t| (514.0, t.y as f32 + 34.0)),
             PlayPause if closed_song => Some(match g.layout {
                 WatchLayout::Compact => (522.0, COMPACT_H / 2.0),
-                WatchLayout::Music => (12.0 + 434.0, HEADER_H + 48.0),
+                WatchLayout::Music | WatchLayout::Player => (12.0 + 434.0, HEADER_H + 48.0),
                 _ => (514.0, 166.0),
             }),
-            Previous if closed_song && g.layout == WatchLayout::Music => Some((12.0 + 370.0, HEADER_H + 48.0)),
-            Next if closed_song && g.layout == WatchLayout::Music => Some((12.0 + 498.0, HEADER_H + 48.0)),
+            Previous if closed_song && matches!(g.layout, WatchLayout::Music | WatchLayout::Player) => {
+                Some((12.0 + 370.0, HEADER_H + 48.0))
+            }
+            Next if closed_song && matches!(g.layout, WatchLayout::Music | WatchLayout::Player) => {
+                Some((12.0 + 498.0, HEADER_H + 48.0))
+            }
             _ if !g.expanded => None,
             AddBack => g.adding.then_some((280.0, g.body_y + ROW / 2.0)),
             AddScreen if g.adding => pick(AddScreen),
@@ -1750,6 +1754,7 @@ mod tests {
             (L::Standard, 3, 1, STRIP_END),
             (L::Batteries, 3, 0, HEADER_H),
             (L::Music, 3, 1, BIG_END),
+            (L::Player, 0, 1, BIG_END),
             (L::Performance, 3, 4, STRIP_END + TILE_STEP),
             (L::Compact, 2, 1, COMPACT_H),
             (L::Game, 0, 4, STRIP_END + TILE_STEP),
@@ -1771,7 +1776,9 @@ mod tests {
             assert!(rings.len() >= 2 && rings[0].label == "80", "{layout:?} open rings: {rings:?}");
         }
         // Nothing playing: the date gets its own line under the time, which stays where it was.
-        for (layout, height) in [(L::Standard, DATE_END), (L::Music, DATE_END), (L::Custom, HEADER_H)] {
+        for (layout, height) in
+            [(L::Standard, DATE_END), (L::Music, DATE_END), (L::Player, HEADER_H), (L::Custom, HEADER_H)]
+        {
             wrist.set(&WristInfo { media: None, ..base(layout) });
             assert_eq!(wrist.view.get_strip(), 0, "{layout:?} quiet strip");
             assert_eq!(wrist.view.get_card_height(), height as i32, "{layout:?} quiet height");

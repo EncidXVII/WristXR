@@ -67,8 +67,8 @@ way until you need it: double-tap one button to hide it all. No account, no tele
   the song to the VRChat chatbox (the button lights when sent), the player's volume and mute, switches
   for Show overlay and Keyboard, Add (a window or the next screen, right there on the watch), the Inbox, the menu,
   and fps / load / this overlay's own cost.
-- **Six watch layouts** for the glance: Standard, Batteries, Music (a small player with back / play / next),
-  Performance (fps, CPU and GPU load, and how many milliseconds a frame takes on each), Game (Performance with the
+- **Seven watch layouts** for the glance: Standard, Batteries, Music (a small player with back / play / next),
+  Player (Music with the date in place of the batteries), Performance (fps, CPU and GPU load, and how many milliseconds a frame takes on each), Game (Performance with the
   date in place of the batteries) and Compact (one slim bar). Messages and low batteries come through in every one,
   and opening the watch looks the same in all of them.
 - **Or your own**: Custom shows the time and what you add with + and take away with -: batteries or the date, fps,
