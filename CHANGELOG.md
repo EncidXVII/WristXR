@@ -20,6 +20,8 @@ versions: [Semantic Versioning](https://semver.org/).
   Custom one.
 
 ### Fixed
+- Controllers that SteamVR leaves without WristXR's controls, at the start or later on, are noticed, and the controls
+  are loaded again until they work. Before, nothing in VR answered (watch, laser, double-tap) and only the tray did.
 - Linux: the laser's pointer dot shows in SteamVR.
 
 ## [0.9.5] - 2026-12-29

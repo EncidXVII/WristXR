@@ -111,11 +111,10 @@ pub struct OpenVr {
     applications: Table,
     actions: Actions,
     claims: [Claims; 2],
-    /// The action manifest last loaded, and since when a tracked hand's buttons have not reached us (unbound),
-    /// for one reload.
+    /// The action manifest last loaded, when to load it again, and when that was last looked at.
     manifest: Option<PathBuf>,
-    unbound_since: Option<u64>,
-    reloaded: bool,
+    rebind: Rebind,
+    reach_checked: u64,
     input_error: i32,
     overlays: HashMap<u64, Placed>,
 }
@@ -231,6 +230,78 @@ fn cstring(s: &str) -> Result<CString, String> {
     CString::new(s).map_err(|e| e.to_string())
 }
 
+/// How much of the controllers in use reaches our actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// No controller in use, or SteamVR's dashboard has them.
+    Unknown,
+    Bound,
+    /// Something reaches us, but not every trigger.
+    Partly,
+    Nothing,
+}
+
+impl Reach {
+    /// From the pointer and the trigger of each controller in use: whether they reach us.
+    fn of(hands: impl Iterator<Item = (bool, bool)>) -> Self {
+        let (mut used, mut any, mut all) = (false, false, true);
+        for (pointer, trigger) in hands {
+            used = true;
+            any |= pointer || trigger;
+            all &= trigger;
+        }
+        match (used, any, all) {
+            (false, ..) => Self::Unknown,
+            (_, _, true) => Self::Bound,
+            (_, true, _) => Self::Partly,
+            _ => Self::Nothing,
+        }
+    }
+}
+
+/// When to load the action manifest again because controllers do not reach us. While nothing does, the watch, the
+/// laser and the double-tap are all dead, so it is tried until something comes. A missing trigger alone can also be the
+/// user's own binding, or another overlay using that hand: tried once, and once more each time it worked in between (a
+/// game that starts later can take it), but not every minute.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rebind {
+    since: Option<u64>,
+    tries: u32,
+    tried_partly: bool,
+    partly_at: Option<u64>,
+}
+
+impl Rebind {
+    const FIRST_MS: u64 = 3000;
+    const LONGEST_MS: u64 = 15_000;
+    const PARTLY_AGAIN_MS: u64 = 60_000;
+
+    fn due(&mut self, now_ms: u64, reach: Reach) -> bool {
+        if matches!(reach, Reach::Unknown | Reach::Bound) {
+            self.since = None;
+            if reach == Reach::Bound {
+                self.tries = 0;
+                self.tried_partly = false;
+            }
+            return false;
+        }
+        let since = *self.since.get_or_insert(now_ms);
+        let wait = (Self::FIRST_MS << self.tries.min(3)).min(Self::LONGEST_MS);
+        let partly_done =
+            self.tried_partly || self.partly_at.is_some_and(|t| now_ms.saturating_sub(t) < Self::PARTLY_AGAIN_MS);
+        if now_ms.saturating_sub(since) < wait || (reach == Reach::Partly && partly_done) {
+            return false;
+        }
+        self.since = Some(now_ms);
+        self.tries += 1;
+        if reach == Reach::Partly {
+            self.tried_partly = true;
+            self.partly_at = Some(now_ms);
+        }
+        true
+    }
+}
+
 impl OpenVr {
     /// Connects as an overlay app (starts SteamVR if needed) and loads the action manifest.
     pub fn init(manifest: &Path) -> Result<Self, String> {
@@ -293,8 +364,8 @@ impl OpenVr {
             applications,
             claims: [Claims::default(); 2],
             manifest: None,
-            unbound_since: None,
-            reloaded: false,
+            rebind: Rebind::default(),
+            reach_checked: 0,
             input_error: 0,
             actions: Actions {
                 set: 0,
@@ -610,9 +681,7 @@ impl OpenVr {
     /// Someone is wearing the headset: its proximity sensor (or, without one, its movement) reports use. A
     /// headset lying on the desk while SteamVR starts does not count.
     pub fn worn(&self) -> bool {
-        const USER_INTERACTION: i32 = 1;
-        call!(self.system, system::GET_TRACKED_DEVICE_ACTIVITY_LEVEL, fn(u32) -> i32, ffi::HMD_INDEX as u32)
-            == USER_INTERACTION
+        self.activity(ffi::HMD_INDEX as u32) == ffi::USER_INTERACTION
     }
 
     pub fn stats(&self) -> VrStats {
@@ -712,30 +781,59 @@ impl OpenVr {
         d
     }
 
-    /// Safety net for bindings SteamVR filed under the wrong app: a tracked controller whose trigger has not
-    /// reached us for a few seconds (outside SteamVR's dashboard, which takes the buttons while open) gets the
-    /// action manifest loaded again, once.
-    fn check_bindings(&mut self, now_ms: u64, input: &FrameInput) {
-        const UNBOUND_MS: u64 = 3000;
-        let unbound = Hand::BOTH.iter().any(|h| {
-            input.hands[h.index()].tracked
-                && self.digital_data(self.actions.click, self.actions.hands[h.index()]).active == 0
-        }) && !(call!(self.overlay, overlay::IS_DASHBOARD_VISIBLE, fn() -> u8) != 0);
-        if !unbound {
-            self.unbound_since = None;
+    /// Safety net for controls SteamVR did not bind (see `Rebind`): loads the action manifest again.
+    fn check_bindings(&mut self, now_ms: u64) {
+        const EVERY_MS: u64 = 250;
+        if now_ms.saturating_sub(self.reach_checked) < EVERY_MS {
             return;
         }
-        let since = *self.unbound_since.get_or_insert(now_ms);
-        if !self.reloaded
-            && now_ms.saturating_sub(since) >= UNBOUND_MS
+        self.reach_checked = now_ms;
+        let reach = self.reach();
+        if self.rebind.due(now_ms, reach)
             && let Some(m) = self.manifest.clone()
         {
-            self.reloaded = true;
-            tracing::warn!("controller buttons not bound; loading the action manifest again");
+            tracing::warn!(?reach, "controllers not bound; loading the action manifest again");
             if let Err(e) = self.load_actions(&m) {
                 tracing::warn!(%e, "action manifest reload failed");
             }
         }
+    }
+
+    /// How much of the controllers in use reaches our actions. SteamVR itself says which are in use: our own pointer
+    /// pose comes through the same bindings, so without them it cannot tell that a controller is there.
+    fn reach(&self) -> Reach {
+        // SteamVR's dashboard takes the buttons while it is open.
+        if call!(self.overlay, overlay::IS_DASHBOARD_VISIBLE, fn() -> u8) != 0 {
+            return Reach::Unknown;
+        }
+        let hands =
+            [ffi::ROLE_LEFT_HAND, ffi::ROLE_RIGHT_HAND].iter().zip(self.actions.hands).filter_map(|(&r, dev)| {
+                let d = call!(self.system, system::GET_TRACKED_DEVICE_INDEX_FOR_CONTROLLER_ROLE, fn(i32) -> u32, r);
+                let used = d < ffi::MAX_DEVICES
+                    && call!(self.system, system::IS_TRACKED_DEVICE_CONNECTED, fn(u32) -> u8, d) != 0
+                    && matches!(self.activity(d), ffi::USER_INTERACTION | ffi::USER_INTERACTION_TIMEOUT);
+                used.then(|| (self.pose_data(dev).active != 0, self.digital_data(self.actions.click, dev).active != 0))
+            });
+        Reach::of(hands)
+    }
+
+    fn activity(&self, device: u32) -> i32 {
+        call!(self.system, system::GET_TRACKED_DEVICE_ACTIVITY_LEVEL, fn(u32) -> i32, device)
+    }
+
+    fn pose_data(&self, device: u64) -> PoseData {
+        let mut d = PoseData::default();
+        call!(
+            self.input,
+            input::GET_POSE_ACTION_DATA_FOR_NEXT_FRAME,
+            fn(u64, i32, *mut PoseData, u32, u64) -> i32,
+            self.actions.pointer,
+            ffi::ORIGIN_STANDING,
+            &mut d,
+            size_of::<PoseData>() as u32,
+            device
+        );
+        d
     }
 
     fn set_visible(&mut self, key: u64, visible: bool) {
@@ -802,17 +900,7 @@ impl VrBackend for OpenVr {
         );
         for hand in Hand::BOTH {
             let dev = self.actions.hands[hand.index()];
-            let mut pd = PoseData::default();
-            call!(
-                self.input,
-                input::GET_POSE_ACTION_DATA_FOR_NEXT_FRAME,
-                fn(u64, i32, *mut PoseData, u32, u64) -> i32,
-                self.actions.pointer,
-                ffi::ORIGIN_STANDING,
-                &mut pd,
-                size_of::<PoseData>() as u32,
-                dev
-            );
+            let pd = self.pose_data(dev);
             let mut stick = AnalogData::default();
             call!(
                 self.input,
@@ -837,7 +925,7 @@ impl VrBackend for OpenVr {
         if let Some(head) = self.head_pose() {
             input.head = head;
         }
-        self.check_bindings(now_ms, input);
+        self.check_bindings(now_ms);
         true
     }
 
@@ -951,6 +1039,46 @@ impl Drop for OpenVr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controllers_that_never_reach_us_are_told_apart_from_none_and_from_one_trigger() {
+        assert_eq!(Reach::of([].into_iter()), Reach::Unknown);
+        assert_eq!(Reach::of([(false, false), (false, false)].into_iter()), Reach::Nothing);
+        assert_eq!(Reach::of([(true, true), (false, false)].into_iter()), Reach::Partly);
+        assert_eq!(Reach::of([(true, false)].into_iter()), Reach::Partly);
+        assert_eq!(Reach::of([(true, true)].into_iter()), Reach::Bound);
+    }
+
+    /// The seconds at which the manifest is loaded again, with `reach` asked every 100 ms.
+    fn reloads(rebind: &mut Rebind, from_s: u64, to_s: u64, reach: Reach) -> Vec<u64> {
+        (from_s * 10..to_s * 10).map(|t| t * 100).filter(|&t| rebind.due(t, reach)).map(|t| t / 1000).collect()
+    }
+
+    #[test]
+    fn unbound_controllers_are_tried_until_they_work() {
+        let mut r = Rebind::default();
+        assert_eq!(reloads(&mut r, 0, 60, Reach::Nothing), [3, 9, 21, 36, 51]);
+        assert!(reloads(&mut r, 60, 100, Reach::Bound).is_empty());
+        // Lost again later: quick again.
+        assert_eq!(reloads(&mut r, 100, 105, Reach::Nothing), [103]);
+    }
+
+    #[test]
+    fn a_missing_trigger_is_tried_once_each_time_it_is_lost_and_no_controllers_never() {
+        let mut r = Rebind::default();
+        assert!(reloads(&mut r, 0, 60, Reach::Unknown).is_empty());
+        assert_eq!(reloads(&mut r, 60, 120, Reach::Partly), [63]);
+        assert!(reloads(&mut r, 120, 125, Reach::Bound).is_empty());
+        // It worked, then a game took it: once more.
+        assert_eq!(reloads(&mut r, 125, 200, Reach::Partly), [128]);
+        // Coming and going, as with another overlay on that hand: no more than once a minute.
+        let mut all = Vec::new();
+        for t in (200..400).step_by(10) {
+            all.extend(reloads(&mut r, t, t + 5, Reach::Bound));
+            all.extend(reloads(&mut r, t + 5, t + 10, Reach::Partly));
+        }
+        assert!(all.windows(2).all(|w| w[1] - w[0] >= 60) && all.len() >= 3, "{all:?}");
+    }
 
     #[test]
     fn uninstalling_drops_only_our_manifest_from_steamvrs_list() {

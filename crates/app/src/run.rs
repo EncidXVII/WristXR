@@ -30,6 +30,8 @@ use wxr_vr::cursor_key;
 const SAVE_DELAY: Duration = Duration::from_secs(1);
 /// How long the headset is worn before it sits still on the head: until then you are still putting it on.
 const SETTLE_DELAY: Duration = Duration::from_millis(1500);
+/// A hand on a panel gets the trigger once it and the grip are let go; still not after this long is worth a warning.
+const STUCK_MS: u64 = 3000;
 const CURSOR_LIFT_M: f32 = 0.003;
 const STANDING_HEAD: Pose = Pose::new(Vec3::new(0.0, 1.6, 0.0), Quat::IDENTITY);
 /// How often the list of screens is read again (Windows).
@@ -354,6 +356,8 @@ pub fn run() -> Result<(), String> {
     let mut injector = Injector::new();
     let mut input = FrameInput::default();
     let mut claims = [Claims::default(); 2];
+    // Since when a hand waits for its controls (see `STUCK_MS`), and whether the log says so.
+    let mut stuck_since: [Option<(u64, bool)>; 2] = [None; 2];
     let mut events = Vec::with_capacity(64);
     let mut dirty: Option<Instant> = None;
     let mut resized: Vec<(u32, u32, u32)> = Vec::with_capacity(8);
@@ -506,6 +510,20 @@ pub fn run() -> Result<(), String> {
         // follow what it now points at or holds, handed over only while those controls are let go.
         engine.step(&input.claimed(claims), &mut events);
         claims = Hand::BOTH.map(|h| claims[h.index()].settle(engine.wants(h), &input.hands[h.index()]));
+        // On a panel, but the game keeps the trigger because it or the grip never lets go: clicks do nothing. Said in
+        // the log once each time, to tell it from buttons that do not arrive at all.
+        for h in Hand::BOTH {
+            let i = h.index();
+            if !engine.wants(h).point || claims[i].point {
+                stuck_since[i] = None;
+            } else if stuck_since[i].get_or_insert((now, false)).0 + STUCK_MS <= now
+                && let Some((_, told @ false)) = &mut stuck_since[i]
+            {
+                *told = true;
+                let (trigger, grip) = (input.hands[i].trigger, input.hands[i].grip);
+                tracing::warn!(hand = ?h, trigger, grip, "laser on a panel, but a button is still held for the game");
+            }
+        }
         vr.set_claims(claims);
         let mut cursors: [Option<(u32, [f32; 2])>; 2] = [None; 2];
         let mut key_hover: [Option<u16>; 2] = [None; 2];

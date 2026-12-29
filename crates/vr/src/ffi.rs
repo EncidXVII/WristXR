@@ -17,6 +17,9 @@ pub const HMD_INDEX: usize = 0;
 pub const MAX_DEVICES: u32 = 64;
 pub const ROLE_LEFT_HAND: i32 = 1;
 pub const ROLE_RIGHT_HAND: i32 = 2;
+/// EDeviceActivityLevel: in use now, and in use until a moment ago.
+pub const USER_INTERACTION: i32 = 1;
+pub const USER_INTERACTION_TIMEOUT: i32 = 2;
 pub const CLASS_CONTROLLER: i32 = 2;
 pub const CLASS_GENERIC_TRACKER: i32 = 3;
 pub const PROP_IS_CHARGING: i32 = 1011;
