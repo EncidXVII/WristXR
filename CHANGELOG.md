@@ -5,15 +5,21 @@ versions: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-30
+
 ### Added
 - Custom watch layout: add and take away what a glance shows (batteries or the date, fps, GPU temperature, CPU and
   GPU load, frame times, the song) with + and -, and see the watch while you do. Menu > Watch > Layout > Custom.
 - CPU and GPU frame times in the Performance and Game layouts, in milliseconds. A bar is full at the time one frame
   has at your headset's refresh rate and turns red above it.
 - GPU temperature for the Custom watch, on Windows and on Linux with cards that report it (not NVIDIA there).
-- A switch for fpsVR's overlay in the menu (Panels > Show) while fpsVR runs.
+- A switch for fpsVR's overlay while fpsVR runs: on the open watch next to the keyboard's, and in the menu (Panels >
+  Show).
+- Menu > Watch > Open both ways: the watch opens around its middle and stays in place, not only downward. Off unless
+  you switch it on.
 
 ### Changed
+- Menu > Watch > Only when looked at is now called Show on glance: the old name did not fit its row.
 - The fps on the watch is an average of the last frames, so it no longer jumps about, and it no longer blanks when the
   newest frame is still on its way to the headset.
 - Clock and No batteries are gone from the layouts. A watch set to one of them looks the same as before, now as a
