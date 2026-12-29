@@ -3,6 +3,15 @@
 All notable changes to WristXR. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions: [Semantic Versioning](https://semver.org/).
 
+## [0.9.4] - 2026-12-29
+
+### Fixed
+- Hide and show again puts the main screen straight in front of you, at the distance and height you gave it, with
+  the rest arranged around it. It only followed how far you had moved while everything was hidden, so hiding after
+  you turned away brought it back in the same wrong place.
+- The same at the next SteamVR start: where you took the headset off no longer shifts the layout, and it is placed
+  once the headset sits on your head, not while you are still putting it on.
+
 ## [0.9.3] - 2026-12-14
 
 ### Fixed
