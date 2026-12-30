@@ -5,6 +5,20 @@ versions: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-30
+
+### Added
+- Menu > Watch > Lock position: the grip no longer moves the watch, so it stays put while you press its buttons.
+
+### Fixed
+- Valve Index: the grip grabs when you squeeze it. A hand just resting around the controller counted as a held grip, so
+  the watch and screens were grabbed by accident and the trigger could be ignored.
+- The trigger works on the watch, the menu, the toolbar and the keyboard while the grip is squeezed. If the grip was
+  held as the laser came onto them, nothing answered until it was let go.
+- A slow press counts on the watch, the menu and the toolbar. Held for more than a moment it became a right click, which
+  does nothing there.
+- A screen or window faded out because your head is right at it no longer catches the laser on its way to the watch.
+
 ## [0.9.6] - 2026-12-30
 
 ### Added
