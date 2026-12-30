@@ -79,7 +79,8 @@ impl FrameInput {
         let mut seen = *self;
         for (h, c) in seen.hands.iter_mut().zip(claims) {
             if !c.point {
-                (h.trigger, h.grip) = (false, false);
+                h.grip = false;
+                h.trigger &= c.click;
             }
             if !c.stick {
                 h.stick = [0.0; 2];
@@ -97,6 +98,10 @@ impl FrameInput {
 pub struct Claims {
     /// Trigger and grip: on any panel, and while pressing or holding one.
     pub point: bool,
+    /// The trigger alone, seen but not taken: on the overlay's own panels (watch, menu, toolbar, keyboard) it clicks
+    /// even while the game keeps the grip because it is held, as by a fist in VRChat. Not on a screen or window, where
+    /// using something held in the game would click the desktop behind it.
+    pub click: bool,
     /// Stick: on a screen or window (it scrolls), and while holding a panel (it pushes, pulls and resizes).
     pub stick: bool,
     /// A/X: on a screen or window, and while a right click is held.
@@ -112,6 +117,7 @@ impl Claims {
         let [x, y] = last.stick;
         Claims {
             point: step(self.point, want.point, !last.trigger && !last.grip),
+            click: step(self.click, want.click, !last.trigger),
             stick: step(self.stick, want.stick, x.hypot(y) < STICK_REST),
             right: step(self.right, want.right, !last.right_click),
         }
@@ -300,7 +306,12 @@ impl Engine {
         let st = &self.hands[hand.index()];
         let screen = matches!(st.on, Some(Source::Monitor(_) | Source::Window(_)));
         let holds = matches!(self.grab, Grab::One { hand: h, .. } if h == hand);
-        Claims { point: self.engaged(hand), stick: screen || holds, right: screen || st.right.is_some() }
+        Claims {
+            point: self.engaged(hand),
+            click: st.on.is_some() && !screen,
+            stick: screen || holds,
+            right: screen || st.right.is_some(),
+        }
     }
 
     pub fn grabbed(&self) -> Option<u32> {
@@ -349,7 +360,8 @@ impl Engine {
     }
 
     /// Nearest visible panel under this hand's (smoothed) laser. A hand never points at panels attached to itself,
-    /// and the notification banner is only to read: the laser passes through it to what is behind.
+    /// and the laser passes through the notification banner (only to read) and through a screen faded out because the
+    /// head is right at it: nobody would see what stops the laser short of the watch.
     fn hit(&self, hand: Hand, poses: &Anchors) -> Option<(usize, [f32; 2])> {
         let ray = self.hands[hand.index()].ray.unwrap_or(poses[hand.index()]);
         let mut best: Option<(usize, f32, [f32; 2])> = None;
@@ -357,8 +369,10 @@ impl Engine {
             if !p.shown() || p.anchor == Anchor::Hand(hand) || p.source == Source::Banner {
                 continue;
             }
-            if let Some((t, uv)) = p.hit(p.world_pose(poses), ray)
+            let world = p.world_pose(poses);
+            if let Some((t, uv)) = p.hit(world, ray)
                 && best.is_none_or(|b| t < b.1)
+                && (p.source == Source::Toolbar || p.near_fade(world, poses[2].pos) > 0.0)
             {
                 best = Some((i, t, uv));
             }
@@ -638,9 +652,12 @@ impl Engine {
                     Press::Idle
                 } else {
                     match hit {
-                        Some((p, _, uv)) if p == panel && dist(uv, uv0) <= DRAG_UV => {
-                            // A tick says a right click is ready; moving from here still drags.
-                            let ready = self.hold_right_click && now.saturating_sub(t0) >= LONG_PRESS_MS;
+                        Some((p, source, uv)) if p == panel && dist(uv, uv0) <= DRAG_UV => {
+                            // A tick says a right click is ready; moving from here still drags. The overlay's own
+                            // panels have no right click: there a slow press is a press.
+                            let ready = self.hold_right_click
+                                && matches!(source, Source::Monitor(_) | Source::Window(_))
+                                && now.saturating_sub(t0) >= LONG_PRESS_MS;
                             if ready && !long {
                                 out.push(Event::Haptic { hand });
                             }
@@ -1064,17 +1081,116 @@ mod tests {
         run(&mut e, 0, 1, [rest, on_screen], &mut out);
         assert_eq!(
             e.wants(Hand::Right),
-            Claims { point: true, stick: true, right: true },
+            Claims { point: true, click: false, stick: true, right: true },
             "a screen scrolls and right-clicks"
         );
         assert_eq!(e.wants(Hand::Left), Claims::default(), "pointing at nothing takes nothing");
         run(&mut e, 20, 1, [rest, on_keys], &mut out);
-        assert_eq!(e.wants(Hand::Right), Claims { point: true, ..Claims::default() }, "keys: no stick, no A/X");
+        assert_eq!(
+            e.wants(Hand::Right),
+            Claims { point: true, click: true, ..Claims::default() },
+            "keys: no stick, no A/X"
+        );
+    }
+
+    /// Steps as the run loop does: the engine sees what the claims let through, and settles them for the next frame.
+    fn play(e: &mut Engine, claims: &mut [Claims; 2], t: &mut u64, hands: [HandInput; 2]) -> Vec<Event> {
+        let (input, mut out) = (frame(*t, hands), Vec::new());
+        *t += 11;
+        e.step(&input.claimed(*claims), &mut out);
+        *claims = Hand::BOTH.map(|h| claims[h.index()].settle(e.wants(h), &hands[h.index()]));
+        out
+    }
+
+    /// Pulls that hand's trigger for `ms` and lets go: whether a left click came of it.
+    fn pull(e: &mut Engine, claims: &mut [Claims; 2], t: &mut u64, mut hands: [HandInput; 2], ms: u64) -> bool {
+        let mut out = Vec::new();
+        hands[1].trigger = true;
+        for _ in 0..ms / 11 {
+            out.extend(play(e, claims, t, hands));
+        }
+        hands[1].trigger = false;
+        for _ in 0..2 {
+            out.extend(play(e, claims, t, hands));
+        }
+        out.iter().any(|e| matches!(e, Event::Mouse { down: true, button: MouseButton::Left, .. }))
+    }
+
+    #[test]
+    fn a_held_grip_does_not_stop_clicks_on_the_watch_but_keeps_them_off_the_desktop() {
+        let left = hand_at(Vec3::new(-0.2, 1.2, -0.3), Vec3::new(0.6, 1.2, -0.3));
+        let watch = Panel::on_wrist(1, Hand::Left, 0.5);
+        let at = watch.world_pose(&[left.pose, Pose::IDENTITY, Pose::IDENTITY]).pos;
+        let far = Pose::new(Vec3::new(2.0, 1.4, -1.0), Quat::IDENTITY);
+        let mut e = Engine::new(vec![watch, Panel::new(2, Source::Monitor(0), far, 1.0, 0.5)]);
+        e.raw_laser = true;
+        let (mut claims, mut t) = ([Claims::default(); 2], 0);
+        // A fist in the game, and the laser comes onto the watch with it.
+        let mut r = hand_at(Vec3::new(0.0, 1.5, -0.1), at);
+        r.grip = true;
+        for _ in 0..3 {
+            play(&mut e, &mut claims, &mut t, [left, r]);
+        }
+        assert!(!claims[1].point, "the game keeps the grip it has");
+        assert_eq!(e.grabbed(), None, "and it does not grab the watch");
+        assert!(pull(&mut e, &mut claims, &mut t, [left, r], 100), "the trigger clicks");
+        assert!(pull(&mut e, &mut claims, &mut t, [left, r], 1500), "a slow press too");
+        // The same fist over a screen: a trigger pull there is the game's.
+        let mut s = hand_at(Vec3::new(2.0, 1.4, 0.0), far.pos);
+        s.grip = true;
+        for _ in 0..3 {
+            play(&mut e, &mut claims, &mut t, [left, s]);
+        }
+        assert!(!pull(&mut e, &mut claims, &mut t, [left, s], 100));
+        // A trigger already held when the laser comes onto the watch is not a click either.
+        s.trigger = true;
+        play(&mut e, &mut claims, &mut t, [left, s]);
+        assert!(!pull(&mut e, &mut claims, &mut t, [left, r], 100));
+    }
+
+    #[test]
+    fn a_locked_watch_stays_put_and_still_clicks() {
+        let left = hand_at(Vec3::new(-0.2, 1.2, -0.3), Vec3::new(0.6, 1.2, -0.3));
+        let watch = Panel { locked: true, ..Panel::on_wrist(1, Hand::Left, 0.5) };
+        let at = watch.world_pose(&[left.pose, Pose::IDENTITY, Pose::IDENTITY]).pos;
+        let mut e = Engine::new(vec![watch]);
+        e.raw_laser = true;
+        let (mut claims, mut t) = ([Claims::default(); 2], 0);
+        let mut r = hand_at(Vec3::new(0.0, 1.5, -0.1), at);
+        for _ in 0..3 {
+            play(&mut e, &mut claims, &mut t, [left, r]);
+        }
+        r.grip = true;
+        play(&mut e, &mut claims, &mut t, [left, r]);
+        r.pose.pos = r.pose.pos + Vec3::new(0.02, 0.0, 0.0);
+        play(&mut e, &mut claims, &mut t, [left, r]);
+        assert!(e.grabbed().is_none() && e.panels[0] == watch);
+        assert!(pull(&mut e, &mut claims, &mut t, [left, r], 100), "with the grip squeezed too");
+    }
+
+    #[test]
+    fn a_screen_too_close_to_be_seen_does_not_catch_the_laser() {
+        let left = hand_at(Vec3::new(-0.2, 1.2, -0.4), Vec3::new(0.6, 1.2, -0.4));
+        let watch = Panel::on_wrist(1, Hand::Left, 0.5);
+        let poses = [left.pose, Pose::IDENTITY, Pose::new(EYE, Quat::IDENTITY)];
+        let at = watch.world_pose(&poses).pos;
+        let r = hand_at(at + Vec3::new(0.0, 0.0, 0.5), at);
+        let mut e = Engine::new(vec![watch, Panel::new(2, Source::Monitor(0), Pose::IDENTITY, 3.0, 1.0)]);
+        e.raw_laser = true;
+        let mut on = |z: f32| {
+            e.panels[1].pose.pos = Vec3::new(0.0, 1.4, z);
+            let mut out = Vec::new();
+            run(&mut e, 0, 1, [left, r], &mut out);
+            out.iter()
+                .find_map(|e| if let Event::Hover { hand: Hand::Right, panel, .. } = e { Some(*panel) } else { None })
+        };
+        assert_eq!(on(EYE.z - 0.02), Some(1), "right at the eyes: gone, so the laser goes on to the watch");
+        assert_eq!(on(-0.25), Some(2), "in sight: it is what you point at");
     }
 
     #[test]
     fn controls_change_hands_only_while_let_go() {
-        let all = Claims { point: true, stick: true, right: true };
+        let all = Claims { point: true, click: true, stick: true, right: true };
         let leaning = HandInput { stick: [0.9, 0.0], trigger: true, right_click: true, ..HandInput::default() };
         // Turning in the game while the laser lands on a screen: the game keeps the stick until it is let go.
         assert_eq!(Claims::default().settle(all, &leaning), Claims::default());

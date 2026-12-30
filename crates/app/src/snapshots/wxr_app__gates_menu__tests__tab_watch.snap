@@ -17,3 +17,4 @@ Toggle "Music" "" "" [on]
 Toggle "FPS and load" "" ""
 Toggle "Show on glance" "" "" [on]
 Toggle "Open both ways" "" ""
+Toggle "Lock position" "" ""

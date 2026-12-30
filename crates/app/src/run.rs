@@ -32,6 +32,8 @@ const SAVE_DELAY: Duration = Duration::from_secs(1);
 const SETTLE_DELAY: Duration = Duration::from_millis(1500);
 /// A hand on a panel gets the trigger once it and the grip are let go; still not after this long is worth a warning.
 const STUCK_MS: u64 = 3000;
+/// A frame this long is worth a warning.
+const STALL_MS: u64 = 1000;
 const CURSOR_LIFT_M: f32 = 0.003;
 const STANDING_HEAD: Pose = Pose::new(Vec3::new(0.0, 1.6, 0.0), Quat::IDENTITY);
 /// How often the list of screens is read again (Windows).
@@ -472,6 +474,10 @@ pub fn run() -> Result<(), String> {
         let poses = input.anchors();
         let now = input.now_ms;
         let dt = now.saturating_sub(last_ms) as f32 / 1000.0;
+        // Nothing answers while the loop stands still: told apart in the log from clicks that do not arrive.
+        if last_ms != 0 && now.saturating_sub(last_ms) >= STALL_MS {
+            tracing::warn!(ms = now - last_ms, "the overlay stood still");
+        }
         last_ms = now;
         // The watch shows while you look at it (or point at it, or a notification is up).
         let head_now = head(&vr);

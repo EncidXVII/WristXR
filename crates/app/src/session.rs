@@ -171,6 +171,7 @@ pub enum Act {
     WristLoad,
     WristFade,
     WristCentered,
+    WristLock,
     OpenLayouts,
     Layout(WatchLayout),
     OpenItems,
@@ -337,7 +338,8 @@ impl Session {
         // A wrist saved by an older build has the old size and orientation; the watch is never hidden (it is the
         // way into the menu). Where the user moved and tilted it on the wrist stays.
         if let Some(w) = find(panels, Source::Wrist) {
-            let mut fresh = Panel { visible: true, ..Panel::on_wrist(w.id, w.anchor_hand(), wrist_aspect) };
+            let mut fresh =
+                Panel { visible: true, locked: w.locked, ..Panel::on_wrist(w.id, w.anchor_hand(), wrist_aspect) };
             if state.wrist_moved {
                 fresh.pose = w.pose;
             }
@@ -1143,6 +1145,7 @@ impl Session {
             }
             Page::Tab(TAB_WATCH) => {
                 let mut l = Layout::rail(t("menu-watch-title"));
+                let locked = panels.iter().any(|p| p.source == Source::Wrist && p.locked);
                 l.hint(t(if self.notifications_ok { "menu-watch-hint" } else { "menu-notifications-blocked" }));
                 l.label(Col::Left, t("menu-watch-glance"));
                 let (name, _) = self.state.wrist_layout.ids();
@@ -1167,6 +1170,7 @@ impl Session {
                 let rows = vec![
                     add(&mut acts, Act::WristFade, toggle(t("menu-wrist-fade"), self.state.wrist_fade)),
                     add(&mut acts, Act::WristCentered, toggle(t("menu-wrist-centered"), self.state.wrist_centered)),
+                    add(&mut acts, Act::WristLock, toggle(t("menu-wrist-lock"), locked)),
                 ];
                 l.rows(Col::Right, rows, ROW_H);
                 l.finish()
@@ -1406,7 +1410,7 @@ impl Session {
     fn wear_wrist(&mut self, hand: Hand, panels: &mut [Panel]) {
         self.state.wrist_moved = false;
         if let Some(w) = find(panels, Source::Wrist) {
-            *w = Panel { id: w.id, visible: w.visible, ..Panel::on_wrist(w.id, hand, w.aspect) };
+            *w = Panel { id: w.id, visible: w.visible, locked: w.locked, ..Panel::on_wrist(w.id, hand, w.aspect) };
         }
     }
 
@@ -1594,6 +1598,11 @@ impl Session {
             Act::WristLoad => self.state.wrist_load = !self.state.wrist_load,
             Act::WristFade => self.state.wrist_fade = !self.state.wrist_fade,
             Act::WristCentered => self.state.wrist_centered = !self.state.wrist_centered,
+            Act::WristLock => {
+                if let Some(w) = find(panels, Source::Wrist) {
+                    w.locked = !w.locked;
+                }
+            }
             Act::OpenLayouts => self.page = Page::WatchLayouts,
             Act::Layout(layout) => {
                 if layout == WatchLayout::Custom {
@@ -1672,8 +1681,13 @@ mod tests {
         let mut s = Session::new(state, &mut again, head);
         let w = again.iter().find(|p| p.source == Source::Wrist).expect("watch");
         assert_eq!(w.pose, moved);
-        // Reset layout puts it back.
+        // Locked, it stays locked: over a restart, and where Reset layout puts it back.
+        s.act(Act::WristLock, &mut again, head, &[]);
+        let mut again = again.clone();
+        let mut s = Session::new(s.state, &mut again, head);
+        assert!(again.iter().any(|p| p.source == Source::Wrist && p.locked));
         s.act(Act::ResetLayout, &mut again, head, &[]);
+        assert!(again.iter().any(|p| p.source == Source::Wrist && p.locked));
         let w = again.iter().find(|p| p.source == Source::Wrist).expect("watch");
         assert_eq!(w.pose, default);
         assert!(!s.state.wrist_moved);

@@ -62,3 +62,19 @@ pub fn install_vrmanifest(dir: &Path, exe: &Path) -> io::Result<PathBuf> {
     std::fs::write(&path, serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?)?;
     Ok(path)
 }
+
+#[cfg(test)]
+mod tests {
+    /// The Index grip has no click of its own: bound as a plain button, a hand resting around it is a held grip, which
+    /// grabs panels by accident and keeps the trigger with the game.
+    #[test]
+    fn the_index_grip_takes_a_squeeze() {
+        let (_, text) = super::FILES.iter().find(|f| f.0 == "bindings_knuckles.json").expect("file");
+        let json: serde_json::Value = serde_json::from_str(text).expect("json");
+        let sources = json["bindings"]["/actions/point"]["sources"].as_array().expect("sources");
+        let grips: Vec<_> =
+            sources.iter().filter(|s| s["path"].as_str().is_some_and(|p| p.ends_with("/grip"))).collect();
+        assert_eq!(grips.len(), 2);
+        assert!(grips.iter().all(|g| g["parameters"]["force_input"] == "force"));
+    }
+}

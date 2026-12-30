@@ -78,7 +78,7 @@ fn run(manifest: &std::path::Path) -> GateResult {
 
     let mut input = FrameInput::default();
     // Per-hand, per-group overlay priority (some of a hand's controls taken from the game) must be accepted.
-    let all = Claims { point: true, stick: true, right: true };
+    let all = Claims { point: true, click: true, stick: true, right: true };
     vr.set_claims([all, Claims { stick: true, ..Claims::default() }]);
     vr.poll(0, &mut input);
     if vr.input_error() != 0 {

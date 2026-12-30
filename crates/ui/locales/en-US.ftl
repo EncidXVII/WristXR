@@ -127,6 +127,7 @@ menu-wrist-load = FPS and load
 menu-watch-behaves = Behaves
 menu-wrist-fade = Show on glance
 menu-wrist-centered = Open both ways
+menu-wrist-lock = Lock position
 menu-watch-layout = Layout
 menu-watch-items = What it shows
 menu-watch-glance = Glance
