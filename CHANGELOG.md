@@ -5,6 +5,23 @@ versions: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.8] - 2027-01-02
+
+### Added
+
+- Session time: how long SteamVR has been running, on the Game layout and as a piece of the Custom watch. Restarting
+  WristXR does not reset it.
+
+### Changed
+
+- The Custom watch fits more in its three rows: FPS, session time and GPU temperature share one, and FPS, CPU and GPU do
+  when the frame time and the song are both on.
+- Less text in the menus: hints that repeated what the page already shows are gone.
+
+### Security
+
+- Linux: zbus 5.19.3, which fixes a possible deadlock (RUSTSEC-2026-0752).
+
 ## [0.9.7] - 2026-12-30
 
 ### Added
