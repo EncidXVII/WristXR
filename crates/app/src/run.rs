@@ -9,7 +9,7 @@ use crate::plat::{self, Capture, Detail, Frame, Gpu, GpuTimer, Injector, Monitor
 use crate::session::{Effect, MonitorInfo, Page, PointerInput, Session, TAB_INBOX, WINDOW_NEARER};
 use crate::tray::{Tray, TrayCommand};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use wxr_core::backend::VrBackend;
 use wxr_core::chat::{ChatAction, ChatLine};
 use wxr_core::engine::{Claims, Engine, Event, FrameInput, MouseButton};
@@ -186,6 +186,12 @@ impl Surface {
     }
 }
 
+/// Minutes from `began` to `now`, counted from one clock minute to the next, so it changes together with the time.
+fn minutes_since(began: SystemTime, now: SystemTime) -> u32 {
+    let minute = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60);
+    minute(now).saturating_sub(minute(began)) as u32
+}
+
 /// What the watch shows, filtered by the Wrist settings.
 fn wrist_info(
     vr: &Vr,
@@ -212,6 +218,7 @@ fn wrist_info(
         weekday,
         day,
         month,
+        session: minutes_since(session.began, SystemTime::now()),
         layout,
         items,
         controllers: stats.controllers.map(|b| b.level.filter(|_| battery)),
@@ -431,6 +438,9 @@ pub fn run() -> Result<(), String> {
     // Only when WristXR runs in SteamVR: on Monado or WiVRn a SteamVR open beside it is not ours to follow.
     let on_steamvr = plat::on_steamvr(&vr);
     let steamvr = on_steamvr.then(|| wxr_sys::ProcessWatch::by_name(plat::STEAMVR_SERVER)).flatten();
+    if let Some(t) = steamvr.as_ref().and_then(wxr_sys::ProcessWatch::started) {
+        session.began = t;
+    }
     // Backstop: even if a SteamVR call never returns once SteamVR is gone, the process still ends.
     if let Some(w) = on_steamvr.then(|| wxr_sys::ProcessWatch::by_name(plat::STEAMVR_SERVER)).flatten() {
         w.exit_when_gone(Duration::from_secs(5));
@@ -1273,4 +1283,18 @@ pub fn run() -> Result<(), String> {
     }
     session.persist(&engine.panels, worn_head);
     session.state.save(&state_path).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_session_changes_with_the_clock() {
+        let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        assert_eq!(minutes_since(at(119), at(120)), 1);
+        assert_eq!(minutes_since(at(60), at(119)), 0);
+        assert_eq!(minutes_since(at(0), at(312 * 60)), 312);
+        assert_eq!(minutes_since(at(600), at(60)), 0, "the clock was set back");
+    }
 }

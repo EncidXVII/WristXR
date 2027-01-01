@@ -1,8 +1,8 @@
 ---
 source: crates/app/src/gates_menu.rs
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
-Panels | Point at one for its toolbar
+Panels | 
 tab Panels (0)
 tab Keys (0)
 tab Watch (0)
@@ -12,7 +12,7 @@ tab Setup (0)
   Arrange
   Show
   Open now
-  Double-tap left menu: hide all, or bring it back in front
+  Double-tap left menu: hide or show all
 Action "Window" "" "›"
 Action "Screen 2" "" "+" [on]
 Action "Recenter" "" ""

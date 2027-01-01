@@ -1,8 +1,8 @@
 ---
 source: crates/app/src/gates_menu.rs
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
-Controls | Both hands · rebind in SteamVR
+Controls | 
 tab Panels (0)
 tab Keys (0)
 tab Watch (0)

@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Holds the lock file for the life of the process.
 pub struct Instance(#[allow(dead_code)] File);
@@ -61,6 +61,18 @@ impl ProcessWatch {
         running(self.0)
     }
 
+    /// When it started.
+    pub fn started(&self) -> Option<SystemTime> {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0)).ok()?;
+        // Field 22, in clock ticks since boot; the name (field 2) ends at the last ')'.
+        let ticks: u64 = stat.rsplit_once(") ")?.1.split_whitespace().nth(19)?.parse().ok()?;
+        let boot = std::fs::read_to_string("/proc/stat").ok()?;
+        let boot: u64 = boot.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()?;
+        // SAFETY: sysconf has no preconditions.
+        let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok().filter(|hz| *hz > 0)?;
+        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(boot + ticks / hz))
+    }
+
     /// Backstop on its own thread: once the watched process has been gone for `grace`, end this process even if
     /// the main loop is stuck.
     pub fn exit_when_gone(self, grace: Duration) {
@@ -88,4 +100,15 @@ pub fn exit_watchdog(grace: Duration) {
         std::thread::sleep(grace);
         terminate(0);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_when_a_process_started() {
+        let age = ProcessWatch(std::process::id()).started().and_then(|t| t.elapsed().ok()).expect("start time");
+        assert!(age < Duration::from_secs(600), "this test only just started: {age:?}");
+    }
 }

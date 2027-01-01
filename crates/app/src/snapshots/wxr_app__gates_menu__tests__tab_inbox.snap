@@ -1,7 +1,6 @@
 ---
 source: crates/app/src/gates_menu.rs
-assertion_line: 520
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
 Inbox | 
 tab Panels (0)
@@ -9,8 +8,8 @@ tab Keys (0)
 tab Watch (0)
 tab Inbox (2)
 tab Setup (0)
-  Windows notifications from · VRCX always shows
-  Shown on your watch with a buzz
+  Windows notifications
+  
 Segment "All apps" "" "" [on]
 Segment "Discord only" "" ""
 Segment "Off" "" ""

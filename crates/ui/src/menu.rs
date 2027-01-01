@@ -657,7 +657,13 @@ impl Layout {
     pub fn chips(&mut self, chips: Vec<Slot>) -> Vec<usize> {
         const GAP: f32 = 8.0;
         let y = self.top(Col::Full);
-        let natural = |c: &Slot| 50.0 + 12.5 * c.label.chars().count() as f32;
+        // Close to the font's own widths: five chips fill a line with nothing to spare.
+        let letter = |c: char| match c {
+            'f' | 'i' | 'j' | 'l' | 'r' | 't' | ' ' => 8.0,
+            c if c.is_uppercase() => 14.5,
+            _ => 12.5,
+        };
+        let natural = |c: &Slot| 50.0 + c.label.chars().map(letter).sum::<f32>();
         let n = chips.len().max(1) as f32;
         let spare = (self.w - GAP * (n - 1.0) - chips.iter().map(natural).sum::<f32>()) / n;
         let mut x = self.x;

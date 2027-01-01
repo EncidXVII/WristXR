@@ -1,8 +1,8 @@
 ---
 source: crates/app/src/gates_menu.rs
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
-Keyboard | Chat sends what you type to VRChat
+Keyboard | 
 tab Panels (0)
 tab Keys (0)
 tab Watch (0)
@@ -11,7 +11,7 @@ tab Setup (0)
   Keyboard
   Language
   Typing
-Toggle "Keyboard" "" "" [on]
+Toggle "Show" "" "" [on]
 Action "Bring it here" "" ""
 Segment "EN" "" "" [on]
 Segment "UK" "" ""

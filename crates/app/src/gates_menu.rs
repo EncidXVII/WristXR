@@ -494,13 +494,13 @@ mod tests {
             m.slots.iter().filter(|s| s.kind == wxr_ui::SlotKind::Chip).map(|s| s.rect).collect::<Vec<_>>()
         };
         let before = places(&session);
-        assert_eq!(before.len(), 8);
+        assert_eq!(before.len(), 9);
         let mut other = panels.clone();
-        for label in ["Date", "FPS", "GPU temp", "CPU load", "GPU load"] {
+        for label in ["Date", "Session", "FPS", "GPU temp", "CPU", "GPU"] {
             click(&mut session, &mut other, label);
             assert_eq!(places(&session), before, "nothing moves under the laser");
         }
-        let full = WatchItems::of(&[I::Date, I::Fps, I::GpuTemp, I::CpuLoad, I::GpuLoad, I::Song]);
+        let full = WatchItems::of(&[I::Date, I::Session, I::Fps, I::GpuTemp, I::CpuLoad, I::GpuLoad, I::Song]);
         assert_eq!(session.state.items(), full, "the date took the batteries' place");
         click(&mut session, &mut other, "Frame time");
         assert_eq!(session.state.items(), full, "no room for a fourth row");
@@ -515,12 +515,12 @@ mod tests {
         assert!(session.state.items().has(I::FrameTime), "what was picked is still there");
         click(&mut session, &mut other, "Back");
         click(&mut session, &mut other, "Back");
-        click(&mut session, &mut other, "What it shows");
+        click(&mut session, &mut other, "Customize");
         assert_eq!(session.page, Page::WatchItems);
         // A card that does not say how warm it is: nothing to offer.
         session.state.wrist_items = Some(WatchItems::default());
         session.glance.load = None;
-        assert_eq!(places(&session).len(), 7);
+        assert_eq!(places(&session).len(), 8);
     }
 
     #[test]
@@ -713,6 +713,7 @@ mod tests {
             weekday: 1,
             day: 9,
             month: 11,
+            session: 312,
             controllers: [Some(0.8), Some(0.65)],
             load: Some(WristLoad {
                 game_fps: Some(90.0),

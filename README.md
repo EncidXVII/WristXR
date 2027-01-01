@@ -90,7 +90,7 @@ way until you need it: double-tap one button to hide it all. No account, no tele
 
 | Your own watch | How it is put together |
 |---|---|
-| ![Custom watch: time, battery rings, 90 fps, GPU temperature, CPU and GPU load](docs/img/wrist-custom.png) | ![Menu, Custom page: the watch as it will look, with chips to add or take away batteries, date, FPS, GPU temp, CPU load, GPU load, frame time and song](docs/img/menu-watch-custom.png) |
+| ![Custom watch: time, battery rings, 90 fps, GPU temperature, CPU and GPU load](docs/img/wrist-custom.png) | ![Menu, Custom page: the watch as it will look, with chips to add or take away batteries, date, session time, song, FPS, CPU, GPU, GPU temp and frame time](docs/img/menu-watch-custom.png) |
 
 | Music layout | Performance layout | Compact layout |
 |---|---|---|

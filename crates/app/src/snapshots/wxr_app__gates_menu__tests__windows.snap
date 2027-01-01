@@ -1,8 +1,8 @@
 ---
 source: crates/app/src/gates_menu.rs
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
-Add window | Front to back
+Add window | 
 tab Panels (0)
 tab Keys (0)
 tab Watch (0)

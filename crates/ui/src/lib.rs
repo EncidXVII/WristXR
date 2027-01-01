@@ -42,7 +42,7 @@ slint::slint! {
     // effects" off) makes every change instant.
     export struct RingView { arc: string, label: string, low: bool, dim: bool, tag: string }
     // One tile of the closed watch below its top row. kind: 0 fps, 1 GPU temperature, 2 CPU load, 3 GPU load,
-    // 4 frame times, 5 song.
+    // 4 frame times, 5 song, 6 session. Three to a row they are slim: short labels, no bars.
     export struct TileView { kind: int, x: int, y: int, w: int }
     export struct AddRowView { label: string, tile: string, tile-color: color, value: string, on: bool, screen: bool, enabled: bool }
 
@@ -196,7 +196,8 @@ slint::slint! {
         default-font-family: "Barlow";
         in property <string> time;
         in property <string> date;
-        // Date beside the time (Game, Player, and Custom with the date): weekday over day and month.
+        // Date beside the time (Player, and Custom with the date): weekday over day and month. Game: the date over how
+        // long the session has been.
         in property <bool> date-right;
         in property <string> weekday;
         in property <string> day-month;
@@ -226,6 +227,10 @@ slint::slint! {
         in property <string> temp-label;
         in property <string> temp-text;
         in property <bool> temp-high;
+        in property <string> session-label;
+        in property <string> session-text;
+        // "since 16:25", on a session tile with a row to itself.
+        in property <string> session-since;
         // "of 90": the headset's rate, on an fps tile with a row to itself.
         in property <string> fps-of;
         in property <string> frame-label;
@@ -479,18 +484,41 @@ slint::slint! {
                     color: #88888F; vertical-alignment: center;
                 }
                 if t.kind == 1 : Text {
-                    x: 18px; height: parent.height; text: root.temp-label; font-size: 24px; color: #A8A8AF;
+                    x: 18px; height: parent.height; text: t.w < 200 ? root.gpu-label : root.temp-label; font-size: 24px; color: #A8A8AF;
                     vertical-alignment: center;
                 }
                 if t.kind == 1 : Text {
                     x: parent.width - self.width - 18px; height: parent.height; text: root.temp-text; font-size: 24px;
                     color: root.temp-high ? #FF8A6E : #F5F5F7; vertical-alignment: center;
                 }
-                if t.kind == 2 : Meter {
+                if t.kind == 6 && t.w < 200 : Path {
+                    x: 18px; y: 21px; width: 26px; height: 26px; viewbox-width: 24; viewbox-height: 24;
+                    commands: "M12 9v4l2.5 2 M12 5a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M9 2h6"; stroke: #A8A8AF;
+                    stroke-width: 2.2px; fill: transparent;
+                }
+                if t.kind == 6 && t.w > 200 : HorizontalLayout {
+                    x: 18px; height: parent.height; spacing: 10px; alignment: start;
+                    Text { text: root.session-label; font-size: 24px; color: #A8A8AF; vertical-alignment: center; }
+                    if t.w > 300 : Text { text: root.session-since; font-size: 24px; color: #88888F; vertical-alignment: center; }
+                }
+                if t.kind == 6 : Text {
+                    x: parent.width - self.width - 18px; height: parent.height; text: root.session-text; font-size: 24px;
+                    color: #F5F5F7; vertical-alignment: center;
+                }
+                if (t.kind == 2 || t.kind == 3) && t.w < 200 : Text {
+                    x: 18px; height: parent.height; text: t.kind == 2 ? root.cpu-label : root.gpu-label; font-size: 24px;
+                    color: #A8A8AF; vertical-alignment: center;
+                }
+                if (t.kind == 2 || t.kind == 3) && t.w < 200 : Text {
+                    x: parent.width - self.width - 18px; height: parent.height; font-size: 24px; vertical-alignment: center;
+                    text: t.kind == 2 ? root.cpu-text : root.gpu-text;
+                    color: (t.kind == 2 ? root.cpu : root.gpu) > 0.9 ? #FF8A6E : #F5F5F7;
+                }
+                if t.kind == 2 && t.w > 200 : Meter {
                     x: 18px; y: 0px; width: parent.width - 36px; label: root.cpu-label; level: root.cpu;
                     value: root.cpu-text; high: root.cpu > 0.9;
                 }
-                if t.kind == 3 : Meter {
+                if t.kind == 3 && t.w > 200 : Meter {
                     x: 18px; y: 0px; width: parent.width - 36px; label: root.gpu-label; level: root.gpu;
                     value: root.gpu-text; high: root.gpu > 0.9;
                 }
@@ -918,6 +946,8 @@ pub struct WristInfo {
     pub day: u16,
     /// 1..=12.
     pub month: u16,
+    /// Minutes since the session began.
+    pub session: u32,
     /// What the closed watch shows.
     pub layout: WatchLayout,
     /// What it is made of when that is Custom.
@@ -1092,10 +1122,12 @@ fn tiles(layout: WatchLayout, items: WatchItems, song: bool, covered: bool) -> V
                 WatchItem::GpuLoad => 3,
                 WatchItem::FrameTime => 4,
                 WatchItem::Song => 5,
+                WatchItem::Session => 6,
                 WatchItem::Batteries | WatchItem::Date => continue,
             };
             if !(covered && i == 0) {
-                let (x, w) = if row.len() > 1 { (12 + 272 * j as i32, 264) } else { (12, 536) };
+                let (n, j) = (row.len() as i32, j as i32);
+                let (x, w) = (12 + (544 * j + n / 2) / n, 544 / n - 8);
                 out.push(TileView { kind, x, y: (HEADER_H + TILE_STEP * i as f32) as i32, w });
             }
         }
@@ -1175,6 +1207,7 @@ impl Wrist {
         view.set_cpu_label(t("wrist-cpu"));
         view.set_gpu_label(t("wrist-gpu"));
         view.set_temp_label(t("wrist-gpu-temp"));
+        view.set_session_label(t("wrist-session"));
         view.set_frame_label(t("wrist-frame"));
         view.set_ms_label(t("wrist-ms"));
         view.set_ring_track(RING_TRACK.into());
@@ -1334,9 +1367,19 @@ impl Wrist {
         let month = s.get(&format!("month-{}", w.month.clamp(1, 12)), &[]);
         let day_month = s.get("wrist-day-month", &[("day", w.day.to_string()), ("month", month.clone())]);
         let date = s.get("wrist-date", &[("weekday", weekday.clone()), ("day", w.day.to_string()), ("month", month)]);
-        v.set_date(date.into());
-        v.set_weekday(weekday.to_uppercase().into());
-        v.set_day_month(day_month.into());
+        let session = match (w.session / 60, w.session % 60) {
+            (0, m) => s.get("wrist-session-min", &[("m", m.to_string())]),
+            (h, m) => s.get("wrist-session-hour", &[("h", h.to_string()), ("m", m.to_string())]),
+        };
+        // Counted back from the clock beside it, so the two always agree.
+        let began = (u32::from(w.hour) * 60 + u32::from(w.minute) + 1440 - w.session % 1440) % 1440;
+        let began = format!("{:02}:{:02}", began / 60, began % 60);
+        v.set_session_since(s.get("wrist-session-since", &[("time", began)]).into());
+        let (over, under) = if layout == L::Game { (&date, &session) } else { (&weekday, &day_month) };
+        v.set_weekday(over.to_uppercase().into());
+        v.set_day_month(under.as_str().into());
+        v.set_session_text(session.as_str().into());
+        v.set_date(date.as_str().into());
 
         // Open: player, volume, quick switches, load; or the Add list in their place.
         v.set_expanded(w.expanded);
@@ -1436,7 +1479,7 @@ impl Wrist {
         v.set_adding(adding);
 
         let footer = if adding {
-            s.get("wrist-add-hint", &[])
+            String::new()
         } else {
             w.load.as_ref().map_or_else(String::new, |l| {
                 let fps = l.game_fps.map_or_else(|| s.get("wrist-no-game", &[]), |f| format!("{f:.0}"));
@@ -2004,6 +2047,34 @@ mod tests {
         let toast = Some(("Vesktop".into(), "Alex".into(), "on in 5?".into()));
         wrist.set(&WristInfo { toast, ..custom(&[]) });
         assert_eq!((wrist.view.get_strip(), wrist.view.get_card_height()), (2, STRIP_END as i32));
+    }
+
+    #[test]
+    fn the_session_time_is_on_custom_and_game() {
+        use WatchItem as I;
+        let mut wrist = Wrist::new().expect("wrist");
+        let custom =
+            |items: &[I], session| WristInfo { items: WatchItems::of(items), session, ..base(WatchLayout::Custom) };
+        wrist.set(&custom(&[I::Fps, I::Session, I::GpuTemp, I::CpuLoad], 312));
+        assert!(wrist.render().is_some());
+        let at = wrist.shown.tiles.iter().map(|t| (t.kind, t.x, t.y, t.w)).collect::<Vec<_>>();
+        assert_eq!(at, [(0, 12, 132, 173), (6, 193, 132, 173), (1, 375, 132, 173), (2, 12, 208, 536)]);
+        // It is 21:37.
+        for (session, text, since) in [
+            (0, "0m", "since 21:37"),
+            (59, "59m", "since 20:38"),
+            (312, "5h 12m", "since 16:25"),
+            (1320, "22h 0m", "since 23:37"),
+        ] {
+            wrist.set(&custom(&[I::Session], session));
+            let v = &wrist.view;
+            assert_eq!((v.get_session_text().as_str(), v.get_session_since().as_str()), (text, since));
+        }
+        let corner = |w: &Wrist| (w.view.get_weekday().to_string(), w.view.get_day_month().to_string());
+        wrist.set(&WristInfo { session: 312, ..base(WatchLayout::Game) });
+        assert_eq!(corner(&wrist), ("TUE 11 NOV".into(), "5h 12m".into()));
+        wrist.set(&WristInfo { session: 312, ..base(WatchLayout::Player) });
+        assert_eq!(corner(&wrist), ("TUE".into(), "11 Nov".into()));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! persisted.
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::time::SystemTime;
 use wxr_core::chat::ChatLine;
 use wxr_core::engine::{Event, MouseButton};
 use wxr_core::math::{Pose, Quat, Vec3};
@@ -253,6 +254,8 @@ pub struct Session {
     pub fpsvr: Option<bool>,
     /// The watch's numbers as last shown, for the picture in its editor (kept by the app).
     pub glance: WristInfo,
+    /// When this VR session began: SteamVR's start, or ours where that is not known.
+    pub began: SystemTime,
     /// Quit waits for its confirming second tap.
     armed: bool,
     /// Screens, windows and keyboard are faded out (double-tap left menu, or the Overlay switch).
@@ -370,6 +373,7 @@ impl Session {
             notifications_ok: true,
             fpsvr: None,
             glance: WristInfo::default(),
+            began: SystemTime::now(),
             armed: false,
             hidden: false,
             windows: Vec::new(),
@@ -1025,7 +1029,6 @@ impl Session {
             }
             Page::Tab(TAB_PANELS) => {
                 let mut l = Layout::rail(t("menu-panels-title"));
-                l.hint(t("menu-panels-hint"));
                 l.label(Col::Left, t("menu-add"));
                 let next = Self::unshown_monitor(panels, monitors);
                 let screen = match next {
@@ -1083,7 +1086,6 @@ impl Session {
             Page::Windows(page) => {
                 let mut l = Layout::rail(t("menu-windows-title"));
                 l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
-                l.hint(t("menu-windows-hint"));
                 let start = page * WINDOWS_PER_PAGE;
                 let cards: Vec<Slot> = self
                     .windows
@@ -1113,15 +1115,14 @@ impl Session {
             }
             Page::Tab(TAB_KEYS) => {
                 let mut l = Layout::rail(t("menu-keys-title"));
-                l.hint(t("menu-keys-hint"));
                 l.label(Col::Left, t("menu-keyboard-group"));
                 let rows = vec![
-                    add(&mut acts, Act::Keyboard, toggle(t("menu-keyboard"), visible(Source::Keyboard))),
+                    add(&mut acts, Act::Keyboard, toggle(t("menu-show"), visible(Source::Keyboard))),
                     add(&mut acts, Act::KeyboardHere, row(t("menu-keyboard-here"))),
                 ];
                 l.rows(Col::Left, rows, ROW_H);
-                l.label(Col::Left, t("menu-language"));
                 if self.languages.len() > 1 {
+                    l.label(Col::Left, t("menu-language"));
                     let segs = self
                         .languages
                         .iter()
@@ -1146,26 +1147,24 @@ impl Session {
             Page::Tab(TAB_WATCH) => {
                 let mut l = Layout::rail(t("menu-watch-title"));
                 let locked = panels.iter().any(|p| p.source == Source::Wrist && p.locked);
-                l.hint(t(if self.notifications_ok { "menu-watch-hint" } else { "menu-notifications-blocked" }));
-                l.label(Col::Left, t("menu-watch-glance"));
+                if !self.notifications_ok {
+                    l.hint(t("menu-notifications-blocked"));
+                }
+                l.label(Col::Left, t("menu-watch-shows"));
                 let (name, _) = self.state.wrist_layout.ids();
                 let layout = row(t("menu-watch-layout")).value(format!("{} ›", t(name)));
                 let mut rows = vec![add(&mut acts, Act::OpenLayouts, layout)];
                 // Custom says itself what it shows; the switches below are for the ready-made layouts.
                 if self.state.wrist_layout == WatchLayout::Custom {
-                    let items = row(t("menu-watch-items")).value(format!("{} ›", self.state.items().count()));
-                    rows.push(add(&mut acts, Act::OpenItems, items));
-                }
-                l.rows(Col::Left, rows, ROW_H);
-                if self.state.wrist_layout != WatchLayout::Custom {
-                    l.label(Col::Left, t("menu-watch-shows"));
-                    let rows = vec![
+                    rows.push(add(&mut acts, Act::OpenItems, row(t("menu-watch-items")).value("›")));
+                } else {
+                    rows.extend([
                         add(&mut acts, Act::WristBattery, toggle(t("menu-wrist-battery"), self.state.wrist_battery)),
                         add(&mut acts, Act::WristMedia, toggle(t("menu-wrist-media"), self.state.wrist_media)),
                         add(&mut acts, Act::WristLoad, toggle(t("menu-wrist-load"), self.state.wrist_load)),
-                    ];
-                    l.rows(Col::Left, rows, ROW_H);
+                    ]);
                 }
+                l.rows(Col::Left, rows, ROW_H);
                 l.label(Col::Right, t("menu-watch-behaves"));
                 let rows = vec![
                     add(&mut acts, Act::WristFade, toggle(t("menu-wrist-fade"), self.state.wrist_fade)),
@@ -1178,7 +1177,6 @@ impl Session {
             Page::WatchLayouts => {
                 let mut l = Layout::rail(t("menu-layout-title"));
                 l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
-                l.hint(t("menu-layout-hint"));
                 // Custom, the one you make yourself, stands apart from the ready-made ones.
                 for custom in [false, true] {
                     let rows = WatchLayout::ALL
@@ -1193,21 +1191,19 @@ impl Session {
                         .collect();
                     l.rows(Col::Full, rows, 52.0);
                 }
-                l.footer(t("layout-footer"), None);
                 l.finish()
             }
             Page::WatchItems => {
                 let mut l = Layout::rail(t("layout-custom"));
                 l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
                 let items = self.state.items();
-                l.hint(match WatchItems::MAX_ROWS - items.rows().len() {
-                    0 => t("layout-full"),
-                    1 => t("layout-room-one"),
-                    n => s.get("layout-room", &[("n", n.to_string())]),
-                });
+                // Why some of the chips are off.
+                if WatchItem::ALL.iter().any(|i| !items.fits(*i)) {
+                    l.hint(t("layout-full"));
+                }
                 l.stage(self.watch_picture(items));
                 let temp = self.glance.load.as_ref().is_some_and(|l| l.gpu_temp.is_some());
-                for line in WatchItem::ALL.chunks(4) {
+                for line in WatchItem::ALL.chunks(5) {
                     let chips = line
                         .iter()
                         // Not offered on a card that does not report it.
@@ -1224,7 +1220,6 @@ impl Session {
             Page::Theme => {
                 let mut l = Layout::rail(t("menu-theme"));
                 l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
-                l.hint(t("menu-theme-hint"));
                 let cards = Accent::ALL
                     .iter()
                     .map(|&a| {
@@ -1234,14 +1229,12 @@ impl Session {
                     })
                     .collect();
                 l.cards(Col::Full, cards, 4, 74.0);
-                l.footer(t("menu-theme-footer"), None);
                 l.finish()
             }
             Page::About => {
                 let mut l = Layout::rail(t("menu-about"));
                 l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
                 l.hint(s.get("about-version", &[("version", env!("CARGO_PKG_VERSION").to_owned())]));
-                l.paragraph(Col::Full, t("about-what"), Tone::Secondary, 36.0);
                 let link =
                     |acts: &mut Vec<Act>, id: &str, url: &'static str| add(acts, Act::Link(url), row(t(id)).value("›"));
                 l.label(Col::Left, t("about-help"));
@@ -1263,7 +1256,6 @@ impl Session {
             Page::Controls => {
                 let mut l = Layout::rail(t("menu-controls"));
                 l.back(add(&mut acts, Act::Back, Slot::new(SlotKind::Back, t("menu-back")).icon(icons::BACK)));
-                l.hint(t("menu-controls-hint"));
                 let control = |acts: &mut Vec<Act>, input: &str, does: &str| {
                     add(acts, Act::None, Slot::new(SlotKind::Control, t(input)).value(t(does)).enabled(false))
                 };
@@ -1328,13 +1320,8 @@ impl Session {
                 } else {
                     l.rows(Col::Full, rows, 68.0);
                 }
-                let note = if self.notify_blocked && from != NotifyFrom::Off {
-                    t("menu-notify-blocked")
-                } else if from == NotifyFrom::Off {
-                    t("menu-inbox-off")
-                } else {
-                    t("menu-inbox-hint")
-                };
+                let blocked = self.notify_blocked && from != NotifyFrom::Off;
+                let note = if blocked { t("menu-notify-blocked") } else { String::new() };
                 let clear =
                     add(&mut acts, Act::ClearInbox, primary(t("menu-clear"), false).enabled(!self.history.is_empty()));
                 l.footer(note, Some(clear));

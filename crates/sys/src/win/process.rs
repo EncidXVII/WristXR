@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Process lifetime: one instance at a time, noticing when SteamVR is gone, and an exit that cannot hang.
-use std::time::Duration;
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_TIMEOUT};
+use std::time::{Duration, SystemTime};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE, WAIT_TIMEOUT};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcess, OpenProcess, PROCESS_SYNCHRONIZE, TerminateProcess, WaitForSingleObject,
+    CreateMutexW, GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, TerminateProcess, WaitForSingleObject,
 };
 use windows::core::w;
 
@@ -63,8 +64,21 @@ impl ProcessWatch {
     }
 
     pub fn by_pid(pid: u32) -> Option<Self> {
-        // SAFETY: opening a process for waiting only; the handle is owned by the returned watch.
-        unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok().map(Self) }
+        // SAFETY: opening a process to wait for it and ask its start time; the handle is owned by the returned watch.
+        let open = |access| unsafe { OpenProcess(access, false, pid).ok().map(Self) };
+        // Waiting matters more: without the right to ask, it is still watched.
+        open(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION).or_else(|| open(PROCESS_SYNCHRONIZE))
+    }
+
+    /// When it started.
+    pub fn started(&self) -> Option<SystemTime> {
+        /// 1970 in a FILETIME's 100 ns steps since 1601.
+        const UNIX: u64 = 116_444_736_000_000_000;
+        let (mut start, mut a, mut b, mut c) =
+            (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        // SAFETY: a handle we own; out-params are valid.
+        unsafe { GetProcessTimes(self.0, &mut start, &mut a, &mut b, &mut c) }.ok()?;
+        Some(SystemTime::UNIX_EPOCH + Duration::from_nanos(super::ticks(start).checked_sub(UNIX)? * 100))
     }
 
     /// Still running.
@@ -133,6 +147,8 @@ mod tests {
         let mut child = std::process::Command::new("ping.exe").args(["-n", "2", "127.0.0.1"]).spawn().expect("spawn");
         let watch = ProcessWatch::by_pid(child.id()).expect("watch");
         assert!(watch.alive(), "running process must read as alive");
+        let age = watch.started().and_then(|t| t.elapsed().ok()).expect("start time");
+        assert!(age < Duration::from_secs(10), "it only just started: {age:?}");
         child.wait().expect("wait");
         assert!(!watch.alive(), "ended process must read as gone");
         assert!(ProcessWatch::by_name("ping.exe").is_none_or(|w| w.alive()), "lookup by name finds live ones only");

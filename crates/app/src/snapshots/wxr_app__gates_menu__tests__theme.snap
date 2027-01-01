@@ -1,14 +1,13 @@
 ---
 source: crates/app/src/gates_menu.rs
-expression: outline(&m)
+expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
-Theme | Accent colour
+Theme | 
 tab Panels (0)
 tab Keys (0)
 tab Watch (0)
 tab Inbox (2)
 tab Setup (0)
-  Warning red stays red in every theme
 Back "Back" "" ""
 Swatch "Lime" "" "" [on]
 Swatch "Mint" "" ""

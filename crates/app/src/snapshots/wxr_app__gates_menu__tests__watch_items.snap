@@ -2,7 +2,7 @@
 source: crates/app/src/gates_menu.rs
 expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
-Custom | Room for 2 more rows
+Custom | 
 tab Panels (0)
 tab Keys (0)
 tab Watch (0)
@@ -11,8 +11,9 @@ tab Setup (0)
 Back "Back" "" ""
 Chip "Batteries" "" "" [on]
 Chip "Date" "" ""
-Chip "FPS" "" ""
-Chip "CPU load" "" ""
-Chip "GPU load" "" ""
-Chip "Frame time" "" ""
+Chip "Session" "" ""
 Chip "Song" "" "" [on]
+Chip "FPS" "" ""
+Chip "CPU" "" ""
+Chip "GPU" "" ""
+Chip "Frame time" "" ""

@@ -112,7 +112,7 @@ pub enum WatchLayout {
     Performance,
     /// One slim bar: time, battery numbers, the song.
     Compact,
-    /// Performance with the date where the batteries were.
+    /// Performance with the date and how long the session has been where the batteries were.
     Game,
     /// The time and whatever the user picked (`State::wrist_items`).
     Custom,
@@ -144,7 +144,7 @@ impl WatchLayout {
             Self::Batteries => &[I::Batteries],
             Self::Player => &[I::Date, I::Song],
             Self::Performance | Self::Custom => &[I::Batteries, I::Fps, I::CpuLoad, I::GpuLoad, I::FrameTime],
-            Self::Game => &[I::Date, I::Fps, I::CpuLoad, I::GpuLoad, I::FrameTime],
+            Self::Game => &[I::Date, I::Session, I::Fps, I::CpuLoad, I::GpuLoad, I::FrameTime],
         })
     }
 
@@ -169,25 +169,28 @@ pub enum WatchItem {
     /// Beside the time; shares that spot with the date.
     Batteries,
     Date,
+    /// How long SteamVR has been running.
+    Session,
+    Song,
     Fps,
-    GpuTemp,
     CpuLoad,
     GpuLoad,
+    GpuTemp,
     FrameTime,
-    Song,
 }
 
 impl WatchItem {
     /// In the order the editor lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Batteries,
         Self::Date,
+        Self::Session,
+        Self::Song,
         Self::Fps,
-        Self::GpuTemp,
         Self::CpuLoad,
         Self::GpuLoad,
+        Self::GpuTemp,
         Self::FrameTime,
-        Self::Song,
     ];
 
     /// Fluent id of its name.
@@ -195,6 +198,7 @@ impl WatchItem {
         match self {
             Self::Batteries => "item-batteries",
             Self::Date => "item-date",
+            Self::Session => "item-session",
             Self::Fps => "item-fps",
             Self::GpuTemp => "item-gpu-temp",
             Self::CpuLoad => "item-cpu-load",
@@ -209,7 +213,7 @@ impl WatchItem {
 /// beside the time, never both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Vec<WatchItem>", into = "Vec<WatchItem>")]
-pub struct WatchItems(u8);
+pub struct WatchItems(u16);
 
 impl From<Vec<WatchItem>> for WatchItems {
     fn from(items: Vec<WatchItem>) -> Self {
@@ -276,19 +280,23 @@ impl WatchItems {
         }
     }
 
-    /// The rows under the time, top down, one or two items each. The order is fixed, and CPU and GPU load share a row
-    /// so they compare at a glance.
+    /// The rows under the time, top down, up to three items each. The order is fixed: the short ones share a row, CPU
+    /// and GPU load another so they compare at a glance, and the frame time and the song have one each. Those first two
+    /// become one where the watch would be too tall otherwise.
     pub fn rows(self) -> Vec<Vec<WatchItem>> {
         use WatchItem as I;
         let on = |items: &[I]| items.iter().copied().filter(|i| self.has(*i)).collect::<Vec<_>>();
-        let mut rows: Vec<Vec<I>> = if self.has(I::CpuLoad) && self.has(I::GpuLoad) {
-            let mut rows: Vec<_> = Some(on(&[I::Fps, I::GpuTemp])).filter(|r| !r.is_empty()).into_iter().collect();
-            rows.push(vec![I::CpuLoad, I::GpuLoad]);
-            rows
+        let (short, load) = (on(&[I::Fps, I::Session, I::GpuTemp]), on(&[I::CpuLoad, I::GpuLoad]));
+        let wide = on(&[I::FrameTime, I::Song]);
+        let full = wide.len() + 2 > Self::MAX_ROWS;
+        let numbers = short.len() + load.len();
+        let mut rows = if numbers <= 2 && short.len() == load.len() || full && numbers <= 3 {
+            vec![[short, load].concat()]
         } else {
-            on(&[I::Fps, I::GpuTemp, I::CpuLoad, I::GpuLoad]).chunks(2).map(<[I]>::to_vec).collect()
+            vec![short, load]
         };
-        rows.extend([I::FrameTime, I::Song].into_iter().filter(|i| self.has(*i)).map(|i| vec![i]));
+        rows.extend(wide.into_iter().map(|i| vec![i]));
+        rows.retain(|r| !r.is_empty());
         rows
     }
 }
@@ -474,17 +482,24 @@ mod tests {
                 continue;
             }
             let rows = s.rows();
-            assert!(rows.len() <= WatchItems::MAX_ROWS && rows.iter().all(|r| r.len() <= 2), "{rows:?}");
+            assert!(rows.len() <= WatchItems::MAX_ROWS && rows.iter().all(|r| r.len() <= 3), "{rows:?}");
             assert!(!(s.has(I::Batteries) && s.has(I::Date)));
             let beside = usize::from(s.has(I::Batteries) || s.has(I::Date));
             assert_eq!(rows.iter().map(Vec::len).sum::<usize>() + beside, s.count(), "every item has a place");
             todo.extend(I::ALL.map(|i| s.toggled(i)));
         }
-        let full = WatchItems::of(&[I::Fps, I::CpuLoad, I::GpuLoad, I::Song]);
+        // Only the frame time and the song with four or more of the numbers do not fit: 6 of 128, each of the rest
+        // with the batteries, the date or neither.
+        assert_eq!(seen.len(), (128 - 6) * 3);
+        let full = WatchItems::of(&[I::Fps, I::Session, I::GpuTemp, I::CpuLoad, I::GpuLoad, I::Song]);
+        assert_eq!(full.rows(), [vec![I::Fps, I::Session, I::GpuTemp], vec![I::CpuLoad, I::GpuLoad], vec![I::Song]]);
         assert!(!full.fits(I::FrameTime) && full.toggled(I::FrameTime) == full, "no room: nothing changes");
-        assert!(full.fits(I::GpuTemp), "it pairs up with the fps");
         assert_eq!(WatchItems::of(&[I::Fps, I::CpuLoad]).rows(), [[I::Fps, I::CpuLoad]]);
-        assert_eq!(full.rows(), [vec![I::Fps], vec![I::CpuLoad, I::GpuLoad], vec![I::Song]]);
+        let load = WatchItems::of(&[I::Fps, I::CpuLoad, I::GpuLoad, I::Song]);
+        assert_eq!(load.rows(), [vec![I::Fps], vec![I::CpuLoad, I::GpuLoad], vec![I::Song]]);
+        let tight = load.toggled(I::FrameTime);
+        assert_eq!(tight.rows(), [vec![I::Fps, I::CpuLoad, I::GpuLoad], vec![I::FrameTime], vec![I::Song]]);
+        assert!(!tight.fits(I::Session), "a fourth number would need a fourth row");
         for layout in WatchLayout::ALL {
             assert!(layout.as_items().rows().len() <= WatchItems::MAX_ROWS, "{layout:?}");
         }

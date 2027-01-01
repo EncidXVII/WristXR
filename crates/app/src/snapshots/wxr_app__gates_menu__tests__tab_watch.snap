@@ -2,13 +2,12 @@
 source: crates/app/src/gates_menu.rs
 expression: "outline(&m).replace(env!(\"CARGO_PKG_VERSION\"), \"<version>\")"
 ---
-Watch | Point at it to open it
+Watch | 
 tab Panels (0)
 tab Keys (0)
 tab Watch (0)
 tab Inbox (2)
 tab Setup (0)
-  Glance
   Shows
   Behaves
 Action "Layout" "" "Standard ›"
